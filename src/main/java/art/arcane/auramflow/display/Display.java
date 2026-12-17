@@ -27,6 +27,7 @@ public final class Display {
     private int surface, pipeline;
     private double intervalNanos;
     private boolean failed;
+    private boolean entityMotion;
 
     private Display(long producer, Output output) {
         this.producer = producer;
@@ -100,6 +101,7 @@ public final class Display {
     public static void begin() {
         if (active == null) return;
         active.view = null;
+        active.entityMotion = false;
         active.surface = active.pipeline = 0;
         if (active.writing != null) {
             active.presenter.discard(active.writing);
@@ -108,6 +110,12 @@ public final class Display {
     }
 
     public static boolean available() { return active != null; }
+
+    public static void entity(net.minecraft.world.entity.Entity entity) {
+        if (active == null || active.view == null || active.entityMotion) return;
+        if (entity.distanceToSqr(entity.xOld, entity.yOld, entity.zOld) > 0.0001 || Math.abs(entity.yRotO - entity.getYRot()) > 1)
+            active.entityMotion = true;
+    }
 
     public static void surface(int texture, int width, int height, int pipeline) {
         if (active == null || active.view == null) return;
@@ -180,6 +188,7 @@ public final class Display {
         }
         try {
             writing.begin(targetBuffer, view, Settings.current(), target, surface, pipeline, sequence + 1);
+            writing.entityMotion = entityMotion;
         } catch (RuntimeException failure) {
             presenter.discard(writing);
             writing = null;
@@ -252,6 +261,7 @@ public final class Display {
         presenter.discard(writing);
         writing = null;
         presenter.close();
+        FrameMeter.INSTANCE.load("OFF", 0);
         failed |= presenter.failed;
         presenter = null;
     }

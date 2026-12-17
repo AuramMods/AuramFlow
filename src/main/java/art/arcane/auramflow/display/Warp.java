@@ -12,33 +12,44 @@ final class Warp implements AutoCloseable {
     private final int array;
     private final int transform;
     private final int timing, policy, protection, weights;
+    private final int movement;
+    private Refinement refinement;
+    private long fieldId = -1;
+    private boolean light;
 
     Warp() {
-        program = glCreateProgram();
+        program = link("warp.frag");
+        glUniform1i(glGetUniformLocation(program, "composite"), 1);
+        glUniform1i(glGetUniformLocation(program, "flow"), 5);
+        transform = glGetUniformLocation(program, "sourceFromTarget");
+        timing = glGetUniformLocation(program, "timing");
+        policy = glGetUniformLocation(program, "policy");
+        protection = glGetUniformLocation(program, "protection");
+        weights = glGetUniformLocation(program, "weights");
+        movement = glGetUniformLocation(program, "movement");
+        array = glGenVertexArrays();
+    }
+
+    static int link(String fragment) {
+        int program = glCreateProgram();
         try {
-            attach("screen.vert", GL_VERTEX_SHADER);
-            attach("warp.frag", GL_FRAGMENT_SHADER);
+            attach(program, "screen.vert", GL_VERTEX_SHADER);
+            attach(program, fragment, GL_FRAGMENT_SHADER);
             glLinkProgram(program);
             if (glGetProgrami(program, GL_LINK_STATUS) == GL_FALSE) throw new IllegalStateException(glGetProgramInfoLog(program));
             glUseProgram(program);
             glUniform1i(glGetUniformLocation(program, "world"), 0);
-            glUniform1i(glGetUniformLocation(program, "composite"), 1);
             glUniform1i(glGetUniformLocation(program, "surface"), 2);
             glUniform1i(glGetUniformLocation(program, "history"), 3);
             glUniform1i(glGetUniformLocation(program, "priorSurface"), 4);
-            transform = glGetUniformLocation(program, "sourceFromTarget");
-            timing = glGetUniformLocation(program, "timing");
-            policy = glGetUniformLocation(program, "policy");
-            protection = glGetUniformLocation(program, "protection");
-            weights = glGetUniformLocation(program, "weights");
-            array = glGenVertexArrays();
+            return program;
         } catch (RuntimeException failure) {
             glDeleteProgram(program);
             throw failure;
         }
     }
 
-    private void attach(String name, int type) {
+    private static void attach(int program, String name, int type) {
         int shader = glCreateShader(type);
         try (var source = Warp.class.getResourceAsStream("/assets/auramflow/shaders/" + name)) {
             if (source == null) throw new IllegalStateException("Missing " + name);
@@ -53,12 +64,22 @@ final class Warp implements AutoCloseable {
         }
     }
 
-    void draw(Snapshot source, Snapshot before, float fraction) {
-        var options = source.settings;
-        float advance = fraction * options.camera / 100f;
-        var reprojection = source.view.sourceFromTarget(before.view, advance);
-        glViewport(0, 0, source.width, source.height);
-        glUseProgram(program);
+    void light(boolean light) { this.light = light; }
+
+    void prepare(Snapshot source, Snapshot before) {
+        if (light || source.id == fieldId || !source.settings.objects || !source.settings.depth || source.surface == 0
+                || !source.follows(before) || source.settings.objectStrength == 0) return;
+        if (refinement == null) refinement = new Refinement();
+        bind(source, before);
+        refinement.search(source);
+        fieldId = source.id;
+    }
+
+    boolean objects(Snapshot source) {
+        return !light && source.id == fieldId && refinement.hasMatches();
+    }
+
+    private void bind(Snapshot source, Snapshot before) {
         glBindVertexArray(array);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, source.world);
@@ -70,10 +91,24 @@ final class Warp implements AutoCloseable {
         glBindTexture(GL_TEXTURE_2D, before.world);
         glActiveTexture(GL_TEXTURE4);
         glBindTexture(GL_TEXTURE_2D, before.surface != 0 ? before.surface : before.world);
-        glUniform4f(timing, advance, options.maxMotion, options.depthTolerance / 100f, options.edge);
+    }
+
+    void draw(Snapshot source, Snapshot before, float fraction) {
+        var options = source.settings;
+        float advance = fraction * options.camera / 100f;
+        var reprojection = source.view.sourceFromTarget(before.view, advance);
+        prepare(source, before);
+        bind(source, before);
+        glViewport(0, 0, source.width, source.height);
+        glUseProgram(program);
+        boolean refine = !light && fieldId == source.id;
+        glActiveTexture(GL_TEXTURE5);
+        glBindTexture(GL_TEXTURE_2D, refine ? refinement.texture : source.world);
+        glUniform3f(movement, refine ? options.objectStrength / 100f : 0f, fraction, options.spacing);
+        glUniform4f(timing, advance, options.maxMotion, options.depthTolerance / 100f, light ? 0 : options.edge);
         glUniform4i(policy, source.surface == 0 ? 0 : options.depth ? 2 : 1, options.debug.ordinal(), options.hands ? 1 : 0, options.portals ? 1 : 0);
         glUniform4f(protection, options.reactive ? 1 : 0, options.distant ? 1 : 0, options.transparency / 100f, options.particles / 100f);
-        glUniform2f(weights, options.repair / 100f, options.history / 100f);
+        glUniform2f(weights, light ? 0 : options.repair / 100f, options.history / 100f);
         try (var stack = MemoryStack.stackPush()) {
             glUniformMatrix4fv(transform, false, reprojection.get(stack.mallocFloat(16)));
         }
@@ -81,6 +116,7 @@ final class Warp implements AutoCloseable {
     }
 
     @Override public void close() {
+        if (refinement != null) refinement.close();
         glUseProgram(0);
         glDeleteVertexArrays(array);
         glDeleteProgram(program);

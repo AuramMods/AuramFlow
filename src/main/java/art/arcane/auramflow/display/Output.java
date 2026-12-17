@@ -15,6 +15,7 @@ final class Output {
     volatile int interval;
     private int appliedInterval = Integer.MIN_VALUE;
     private Warp warp;
+    final GpuTimer timer = new GpuTimer();
 
     Warp warp() {
         if (warp == null) warp = new Warp();
@@ -46,10 +47,11 @@ final class Output {
     }
 
     void release() {
+        if (warp != null) warp.light(false);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
         glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-        for (int unit = 0; unit < 5; unit++) {
+        for (int unit = 0; unit < 6; unit++) {
             glActiveTexture(GL_TEXTURE0 + unit);
             glBindTexture(GL_TEXTURE_2D, 0);
         }
@@ -80,6 +82,7 @@ final class Output {
     }
 
     void close() {
+        timer.close();
         if (warp != null) warp.close();
         glDeleteFramebuffers(read);
     }

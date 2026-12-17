@@ -12,6 +12,15 @@ public final class FrameMeter {
     private int cursor;
     private int size;
     private long dropped, failed, produced;
+    private volatile String tier = "OFF";
+    private volatile long gpuNanos;
+
+    public void load(String tier, long elapsed) {
+        this.tier = tier;
+        if (elapsed > 0) gpuNanos = elapsed;
+    }
+    public String tier() { return tier; }
+    public long gpuNanos() { return gpuNanos; }
 
     public synchronized void drop() { dropped++; }
     public synchronized long dropped() { return dropped; }

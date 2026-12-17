@@ -44,7 +44,7 @@ final class FlowPage implements OptionStorage<Settings> {
                 .add(choice("mode", "Timing", "Auto predicts motion without holding a real frame. Interpolation waits for two real frames, adding up to the selected delay to world motion.", Settings.Mode.class,
                         (config, value) -> config.mode = value, config -> config.mode, "Auto", "Predict", "Interpolate"))
                 .add(choice("debug", "Inspect", "Inspect the actual depth, backward motion, rejection, material classes or HUD mask. Normal restores the game image.", Settings.Debug.class,
-                        (config, value) -> config.debug = value, config -> config.debug, "Normal", "Depth", "Motion", "Confidence", "Materials", "Layers"))
+                        (config, value) -> config.debug = value, config -> config.debug, "Normal", "Depth", "Motion", "Confidence", "Materials", "Layers", "Object flow"))
                 .add(OptionImpl.createBuilder(Integer.class, this)
                         .setId(OptionIdentifier.create(AuramFlow.ID, "target", Integer.class))
                         .setName(Component.literal("Target FPS"))

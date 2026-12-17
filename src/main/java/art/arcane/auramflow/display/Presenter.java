@@ -19,6 +19,10 @@ final class Presenter implements Runnable {
     private final Thread thread = new Thread(this, "AuramFlow presenter");
     private final Output output;
     private final Cadence clock = new Cadence();
+    private final LoadControl load = new LoadControl();
+    private LoadControl.Tier tier = LoadControl.Tier.FULL;
+    private long lost;
+    private boolean objectMotion;
     private Snapshot previous, current, held;
     private float lastPrediction;
     private long lastReal;
@@ -58,6 +62,26 @@ final class Presenter implements Runnable {
         free.add(snapshot);
     }
 
+    private void measure(Snapshot frame, long now) {
+        var options = frame.settings;
+        long elapsed = output.timer.sample();
+        if (current != null) lost += Math.max(0, frame.id - current.id - 1);
+        boolean slow = elapsed > options.gpuTenths * 100_000L || now - frame.submitted > clock.period() * 3 / 2;
+        load.observe(now, slow, lost, options.recovery * 1_000_000L);
+        var next = options.adaptive && options.debug == Settings.Debug.NORMAL ? load.tier(now) : LoadControl.Tier.FULL;
+        if (tier != next || current == null && next != LoadControl.Tier.FULL) {
+            tier = next;
+            output.warp().light(tier != LoadControl.Tier.FULL);
+        }
+        FrameMeter.INSTANCE.load(tier.name(), elapsed);
+    }
+
+    private void synthesize(Snapshot source, Snapshot before, float fraction) {
+        output.timer.begin();
+        try { output.warp().draw(source, before, fraction); }
+        finally { output.timer.end(); }
+    }
+
     @Override public void run() {
         try {
             output.attach();
@@ -90,7 +114,8 @@ final class Presenter implements Runnable {
         long now = System.nanoTime();
         long age = current == null ? 0 : now - current.submitted;
         var config = current == null ? Settings.current() : current.settings;
-        boolean motion = current != null && config.mode != Settings.Mode.INTERPOLATE && current.moving(previous, 1);
+        boolean motion = current != null && config.mode != Settings.Mode.INTERPOLATE && tier != LoadControl.Tier.REST
+                && (current.moving(previous, 1) || objectMotion);
         var action = clock.choose(now, next != null || held != null, motion, age, config.maxAge * 1_000_000L, config.fills);
         switch (action) {
             case IDLE -> LockSupport.park();
@@ -102,16 +127,17 @@ final class Presenter implements Runnable {
                     previous = null;
                     held = next.frame;
                     held.recycle();
+                    measure(held, now);
                     clock.pair(held.follows(current) ? held.submitted - current.submitted : 0);
                     lastPrediction = -1;
                 }
-                if (config.mode == Settings.Mode.INTERPOLATE && held.follows(current) && clock.streak() < config.fills
+                if (config.mode == Settings.Mode.INTERPOLATE && tier != LoadControl.Tier.REST && held.follows(current) && clock.streak() < config.fills
                         && pending.get() == null && held.fps == current.fps) {
                     long delay = config.delay * 1_000_000L;
                     long maxAge = config.maxAge * 1_000_000L;
                     float fraction = clock.interpolate(now, current.submitted, held.submitted, delay, maxAge);
                     if (fraction < 0 && fraction > lastPrediction && held.moving(current, fraction - lastPrediction)) {
-                        output.warp().draw(held, current, fraction);
+                        synthesize(held, current, fraction);
                         if (!stopping && pending.get() == null && System.nanoTime() - held.submitted < Math.min(delay, maxAge)) {
                             output.swap(FrameMeter.Kind.GENERATED, held.id, held.submitted, fraction);
                             lastPrediction = fraction;
@@ -123,21 +149,37 @@ final class Presenter implements Runnable {
                 previous = current;
                 current = held;
                 held = null;
+                objectMotion = false;
                 lastPrediction = 0;
                 lastReal = now;
                 if (current.settings.debug != Settings.Debug.NORMAL) output.warp().draw(current, current.follows(previous) ? previous : current, 0);
                 else output.real(current.composite, current.width, current.height, current.width, current.height);
                 output.swap(FrameMeter.Kind.REAL, current.id, current.submitted, 0);
                 clock.presented(now, System.nanoTime(), true);
+                if (current.entityMotion && current.settings.objects && tier == LoadControl.Tier.FULL && current.follows(previous)
+                        && !current.moving(previous, 1) && current.settings.mode != Settings.Mode.INTERPOLATE && pending.get() == null) {
+                    output.timer.begin();
+                    try { output.warp().prepare(current, previous); }
+                    finally { output.timer.end(); }
+                    objectMotion = true;
+                }
             }
             case FILL -> {
-                float fraction = Math.min(1.15f, (float)Math.min(now - lastReal, config.horizon * 1_000_000L) / (current.view.time() - previous.view.time()));
-                if (fraction <= lastPrediction + 0.01f || !current.moving(previous, fraction - lastPrediction)) {
+                long gap = current.view.time() - previous.view.time();
+                long horizon = config.horizon * 1_000_000L;
+                if (config.mode == Settings.Mode.AUTO) horizon = Math.min(horizon, gap * (tier == LoadControl.Tier.FULL ? 95 : 65) / 100);
+                float fraction = Math.min(1.15f, (float)Math.min(now - lastReal, horizon) / gap);
+                if (fraction <= lastPrediction + 0.01f || (!current.moving(previous, fraction - lastPrediction)
+                        && (!objectMotion || !output.warp().objects(current)))) {
                     LockSupport.park();
                     return;
                 }
                 if (pending.get() != null) return;
-                output.warp().draw(current, previous, fraction);
+                if (age + config.slack * 100_000L >= config.maxAge * 1_000_000L) {
+                    LockSupport.park();
+                    return;
+                }
+                synthesize(current, previous, fraction);
                 if (pending.get() != null || stopping) return;
                 if (System.nanoTime() - current.submitted > config.maxAge * 1_000_000L) {
                     LockSupport.park();

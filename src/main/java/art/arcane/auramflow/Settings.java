@@ -12,7 +12,7 @@ import java.nio.file.StandardCopyOption;
 
 public final class Settings {
     public enum Mode { AUTO, PREDICT, INTERPOLATE }
-    public enum Debug { NORMAL, DEPTH, MOTION, CONFIDENCE, MATERIAL, LAYERS }
+    public enum Debug { NORMAL, DEPTH, MOTION, CONFIDENCE, MATERIAL, LAYERS, OBJECTS }
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path FILE = FMLPaths.CONFIGDIR.get().resolve("auramflow.json");
     private static volatile Settings active = load();
@@ -39,6 +39,17 @@ public final class Settings {
     public boolean distant = true;
     public int transparency = 70;
     public int particles = 75;
+    public boolean objects = true;
+    public boolean structures = true;
+    public int spacing = 6;
+    public int radius = 12;
+    public int passes = 2;
+    public int objectStrength = 85;
+    public int confidence = 55;
+    public int gpuTenths = 25;
+    public int recovery = 600;
+    public int slack = 6;
+    public boolean adaptive = true;
     public boolean meter = true;
     public int sampleMillis = 1000;
 
@@ -71,6 +82,14 @@ public final class Settings {
                 settings.edge = Math.max(0, Math.min(5, settings.edge));
                 settings.transparency = Math.max(0, Math.min(100, settings.transparency));
                 settings.particles = Math.max(0, Math.min(100, settings.particles));
+                settings.spacing = Math.max(3, Math.min(12, settings.spacing));
+                settings.radius = Math.max(2, Math.min(32, settings.radius));
+                settings.passes = Math.max(1, Math.min(3, settings.passes));
+                settings.objectStrength = Math.max(0, Math.min(125, settings.objectStrength));
+                settings.confidence = Math.max(10, Math.min(100, settings.confidence));
+                settings.gpuTenths = Math.max(2, Math.min(80, settings.gpuTenths));
+                settings.recovery = Math.max(100, Math.min(3000, settings.recovery));
+                settings.slack = Math.max(0, Math.min(40, settings.slack));
                 settings.sampleMillis = Math.max(250, Math.min(3000, Math.round(settings.sampleMillis / 250f) * 250));
                 return settings;
             }

@@ -24,6 +24,7 @@ public final class Replay {
     private long next;
     private long period, deadline;
     private float yawSpeed, strafe;
+    private boolean movingCow;
 
     public Replay() {
         MinecraftForge.EVENT_BUS.addListener(this::tick);
@@ -49,6 +50,16 @@ public final class Replay {
             player.xOld = player.getX();
             if (Math.abs(player.getX() - 3.5) > 4) strafe = -strafe;
         }
+        if (movingCow) {
+            for (var entity : Minecraft.getInstance().level.entitiesForRendering()) {
+                if (entity instanceof net.minecraft.world.entity.animal.Cow) {
+                    double east = 3.5 + Math.sin(System.nanoTime() / 650_000_000d) * 3.2;
+                    entity.setPos(east, 123, -13);
+                    entity.xo = east;
+                    entity.xOld = east - 0.1;
+                }
+            }
+        }
     }
 
     private void tick(TickEvent.ClientTickEvent event) {
@@ -68,6 +79,8 @@ public final class Replay {
                 deadline = 0;
                 game.player.setYRot(Float.parseFloat(arguments[3]));
                 game.player.yRotO = game.player.getYRot();
+            } else if (command.startsWith("cow ")) {
+                movingCow = Boolean.parseBoolean(command.substring(4));
             } else if (command.startsWith("vsync ")) {
                 game.getWindow().updateVsync(Boolean.parseBoolean(command.substring(6)));
             } else if (command.startsWith("resize ")) {
@@ -115,7 +128,8 @@ public final class Replay {
                     System.out.println("FLOW_OPTION " + key + "=" + option.getValue() + " dirty=" + option.hasChanged());
                 }
             }
-            System.out.println("FLOW_OK " + command + " screen=" + game.screen);
+            var meter = art.arcane.auramflow.FrameMeter.INSTANCE;
+            System.out.println("FLOW_OK " + command + " tier=" + meter.tier() + " gpu=" + meter.gpuNanos() + " screen=" + game.screen);
         } catch (Exception failure) {
             failure.printStackTrace();
         }

@@ -6,6 +6,8 @@ uniform sampler2D composite;
 uniform sampler2D surface;
 uniform sampler2D history;
 uniform sampler2D priorSurface;
+uniform sampler2D flow;
+uniform vec3 movement;
 uniform mat4 sourceFromTarget;
 uniform vec4 timing;
 uniform ivec4 policy;
@@ -70,10 +72,29 @@ void main() {
         }
         if (locked(base.w) || locked(field.w) || locked(seed.w)) confidence = 0.0;
     }
+    vec2 residual = vec2(0);
+    if (movement.x > 0.0 && confidence > 0.0 && field.w <= 4.0) {
+        vec4 matchData = texture(flow,sampleUV);
+        bool entity = matchData.w > 0.0;
+        bool structure = matchData.w < 0.0 && field.w == 1.0;
+        if ((entity || structure) && matchData.z <= field.z * (1.0 + timing.z)) {
+            vec2 shift = matchData.xy * movement.x;
+            vec2 corrected = sampleUV + shift * movement.y;
+            vec4 moved = texture(surface,corrected);
+            if (moved.w == (entity ? 4.0 : 1.0) && abs(moved.z - matchData.z) < timing.z * matchData.z) {
+                sampleUV = corrected;
+                residual = shift;
+                field = moved;
+            } else if (entity && field.w == 4.0 && moved.z > field.z && moved.w < 5.0 && weights.x > 0.0) {
+                sampleUV = corrected;
+                field = moved;
+            }
+        }
+    }
     vec3 result = texture(world, sampleUV).rgb;
     if (!inside(sampleUV)) confidence = 0.0;
     if (timing.x < 0.0 && policy.x == 2 && field.w < 8.0) {
-        vec2 prior = sampleUV + field.xy;
+        vec2 prior = sampleUV + field.xy + residual;
         vec4 older = texture(priorSurface, prior);
         vec3 past = texture(history, prior).rgb;
         float depthDelta = abs(older.z - field.z) / max(.001, field.z);
@@ -90,5 +111,6 @@ void main() {
     if (policy.y == 3) result = vec3(1.0-confidence, confidence, 0.05);
     if (policy.y == 4) result = classes[clamp(int(base.w),0,9)];
     if (policy.y == 5) result = original * .2;
+    if (policy.y == 6) result = dot(residual,residual) > 0.0 ? vec3(.5 + residual * size / 24.0,1.0) : original * .16;
     color = vec4(overlay ? finalPixel : result, 1.0);
 }

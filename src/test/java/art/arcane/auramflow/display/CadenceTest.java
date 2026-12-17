@@ -10,6 +10,17 @@ import static art.arcane.auramflow.display.Cadence.Action.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CadenceTest {
+    @Test void repeatedOverrunsReduceWorkThenRecoverThroughAProbe() {
+        var load = new LoadControl();
+        load.observe(1, false, 1, 600);
+        assertEquals(LoadControl.Tier.LIGHT, load.tier(2));
+        load.observe(3, false, 2, 600);
+        load.observe(4, true, 2, 600);
+        assertEquals(LoadControl.Tier.REST, load.tier(100));
+        assertEquals(LoadControl.Tier.LIGHT, load.tier(700));
+        assertEquals(LoadControl.Tier.FULL, load.tier(910));
+    }
+
     @Test void delayedSamplesFollowTheActualPairAndExpire() {
         var clock = new Cadence();
         clock.configure(125);

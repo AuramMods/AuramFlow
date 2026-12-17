@@ -13,6 +13,7 @@ final class Snapshot {
     int fps;
     Settings settings;
     View view;
+    boolean entityMotion;
 
     boolean follows(Snapshot before) {
         return before != null && id == before.id + 1 && before.width == width && before.height == height
