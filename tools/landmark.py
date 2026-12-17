@@ -34,29 +34,33 @@ def edge(path):
         return leading, statistics.median(centers) if centers else None
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('directory', type=Path)
-    parser.add_argument('label')
-    args = parser.parse_args()
-    with (args.directory / 'flow.csv').open() as source:
+def capture(directory, label):
+    with (directory / 'flow.csv').open() as source:
         trace = list(csv.reader(source))
-    images = sorted(args.directory.glob(f'{args.label}-*-*.png'))
+    images = sorted(directory.glob(f'{label}-*-*.png'))
     keys = [tuple(path.stem.split('-')[-2:]) for path in images]
     records = [(row[2], row[1]) for row in trace]
     matches = [index for index in range(len(records)) if records[index:index + len(keys)] == keys]
     if len(images) < 3 or len(matches) != 1:
         raise ValueError('Expected a unique contiguous run of swaps')
-    start = matches[0]
+    return images, trace[matches[0]:matches[0] + len(images)]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('directory', type=Path)
+    parser.add_argument('label')
+    args = parser.parse_args()
+    images, trace = capture(args.directory, args.label)
     samples = [edge(path) for path in images]
     for offset, (leading, center) in enumerate(samples):
-        row = trace[start + offset]
-        elapsed = (int(row[0]) - int(trace[start][0])) / 1e6
+        row = trace[offset]
+        elapsed = (int(row[0]) - int(trace[0][0])) / 1e6
         detail = f', gradient center {center:.2f}' if center is not None else ''
         print(f'{row[2]} {row[1]:10s} at {elapsed:5.2f} ms: {leading} px{detail}, phase {row[4]}')
     leading, centers = zip(*samples)
     positions = leading if None in centers else centers
-    real = [index for index, (_, kind) in enumerate(keys) if kind == 'REAL']
+    real = [index for index, row in enumerate(trace) if row[1] == 'REAL']
     intervals = [(left, right) for left, right in zip(real, real[1:]) if right > left + 1]
     if not intervals or not all(positions[index] > positions[index + 1]
                                 for left, right in intervals for index in range(left, right)):

@@ -5,6 +5,8 @@ import static org.lwjgl.opengl.GL32C.*;
 final class Refinement implements AutoCloseable {
     private final int program = Warp.link("match.frag");
     private final int consensus = Warp.link("consensus.frag");
+    private final int scene = Warp.link("scene.frag");
+    private final int scenePolicy = glGetUniformLocation(scene, "policy");
     private final int search = glGetUniformLocation(program, "search");
     private final int parameters = glGetUniformLocation(program, "parameters");
     private final int target = glGenFramebuffers();
@@ -13,10 +15,12 @@ final class Refinement implements AutoCloseable {
     final int texture = glGenTextures();
     private int width, height;
 
-    void search(Snapshot source) {
+    void search(Snapshot source, boolean stationary, boolean light) {
         var options = source.settings;
-        int columns = (source.width + options.spacing - 1) / options.spacing;
-        int rows = (source.height + options.spacing - 1) / options.spacing;
+        boolean match = !light && options.objects && options.depth && source.surface != 0 && options.objectStrength > 0;
+        int spacing = match ? options.spacing : 8;
+        int columns = (source.width + spacing - 1) / spacing;
+        int rows = (source.height + spacing - 1) / spacing;
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
         try {
             glActiveTexture(GL_TEXTURE5);
@@ -26,11 +30,21 @@ final class Refinement implements AutoCloseable {
                 width = columns;
                 height = rows;
             }
-            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, raw, 0);
+            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, stationary ? texture : raw, 0);
             glBindTexture(GL_TEXTURE_2D, 0);
             glViewport(0, 0, width, height);
             glClearColor(0, 0, 0, 0);
             glClear(GL_COLOR_BUFFER_BIT);
+            if (stationary) {
+                glUseProgram(scene);
+                glUniform4i(scenePolicy, source.surface != 0 ? 1 : 0, options.reactive ? 1 : 0,
+                        match ? options.passes : 0, options.radius);
+                glBeginQuery(GL_SAMPLES_PASSED, matches);
+                glDrawArrays(GL_TRIANGLES, 0, 3);
+                glEndQuery(GL_SAMPLES_PASSED);
+                glFlush();
+                return;
+            }
             glUseProgram(program);
             glUniform4f(search, options.radius, options.spacing, options.confidence / 100f, options.depthTolerance / 100f);
             glUniform2i(parameters, options.passes, options.structures ? 1 : 0);
@@ -40,10 +54,7 @@ final class Refinement implements AutoCloseable {
             glBindTexture(GL_TEXTURE_2D, raw);
             glUseProgram(consensus);
             glClear(GL_COLOR_BUFFER_BIT);
-            glBeginQuery(GL_SAMPLES_PASSED, matches);
             glDrawArrays(GL_TRIANGLES, 0, 3);
-            glEndQuery(GL_SAMPLES_PASSED);
-            glFlush();
         } finally {
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         }
@@ -60,8 +71,12 @@ final class Refinement implements AutoCloseable {
         if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) throw new IllegalStateException("Object flow target incomplete");
     }
 
-    boolean hasMatches() {
-        return glGetQueryObjecti(matches, GL_QUERY_RESULT_AVAILABLE) != 0 && glGetQueryObjectui(matches, GL_QUERY_RESULT) >= 3;
+    boolean ready() {
+        return glGetQueryObjecti(matches, GL_QUERY_RESULT_AVAILABLE) != 0;
+    }
+
+    boolean changed() {
+        return glGetQueryObjectui(matches, GL_QUERY_RESULT) >= 6;
     }
 
     @Override public void close() {
@@ -70,6 +85,7 @@ final class Refinement implements AutoCloseable {
         glDeleteTextures(texture);
         glDeleteTextures(raw);
         glDeleteProgram(consensus);
+        glDeleteProgram(scene);
         glDeleteProgram(program);
     }
 }

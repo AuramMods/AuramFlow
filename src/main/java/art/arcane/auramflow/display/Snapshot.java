@@ -13,7 +13,6 @@ final class Snapshot {
     int fps;
     Settings settings;
     View view;
-    boolean entityMotion;
     final Layer map = new Layer(), transition = new Layer();
     Layer layer = map;
 
@@ -29,8 +28,8 @@ final class Snapshot {
     boolean moving(Snapshot before, float change) {
         if (!follows(before) || settings.camera == 0) return false;
         float scale = Math.abs(change) * settings.camera / 100f;
-        return view.pixels(before.view, scale, height) >= 0.16f
-                || surface != 0 && settings.depth && view.distance(before.view) * scale > 0.002;
+        return view.pixels(before.view, scale, height) >= 0.015f
+                || surface != 0 && settings.depth && view.distance(before.view) * scale > 0.00015;
     }
 
     void begin(RenderTarget target, View view, Settings settings, int fps, int motion, int pipeline, long id) {

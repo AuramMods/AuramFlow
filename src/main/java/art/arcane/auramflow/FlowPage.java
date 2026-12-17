@@ -58,7 +58,7 @@ final class FlowPage implements OptionStorage<Settings> {
                                    Function<Settings, Integer> get, BiConsumer<Settings, Integer> set, BooleanSupplier available) {
         return option(Integer.class, key, name, tip, get, set, available)
                 .setControl(control -> new SliderControl(control, min, max, key.equals("sample") ? 250 : 1,
-                        value -> Component.literal(unit.equals("tenths") ? value / 10 + "." + value % 10 + " ms" : value + unit))).build();
+                        value -> Component.literal(value + unit))).build();
     }
 
     private Option<Integer> readout(String key, String name, String tip, Supplier<String> text) {
@@ -109,53 +109,28 @@ final class FlowPage implements OptionStorage<Settings> {
         var nativeOnly = toggle("native_only", "A/B: real only", "Compare the scene without generation. Clear this and Apply to resume with the same settings.",
                 config -> config.nativeOnly, (config, value) -> config.nativeOnly = value, enabled::getValue);
         BooleanSupplier on = () -> enabled.getValue() && !nativeOnly.getValue();
-        var mode = choice("mode", "Timing", "Auto shortens prediction under load. Predict uses your horizon. Interpolate waits for two renders and can delay the newer one.", Settings.Mode.class,
-                config -> config.mode, (config, value) -> config.mode = value, on, "Auto", "Predict", "Interpolate");
-        var meter = toggle("meter", "Minimap FPS", "G counts generated world swaps. R counts real swaps. Total excludes repeats. Turn off to restore the original FPS row.",
+        var meter = toggle("meter", "Minimap FPS", "G is generated world frames per second. R is real frames per second. Repeats don't count.",
                 config -> config.meter, (config, value) -> config.meter = value, ALWAYS);
         page(event, "flow", "Overview", group("general", enabled,
-                choice("preset", "Preset", "Apply to load a preset. Low latency limits fills. Quality buffers real frames. Performance skips object search. Custom restores your last tuning. Manual edits win.", Settings.Preset.class,
+                choice("preset", "Preset", "All presets aim for the same FPS. Performance draws simpler frames. Quality waits for more detail. Balanced does a bit of both. Low latency shows new turns sooner.", Settings.Preset.class,
                         config -> config.preset, (config, value) -> config.preset = value, ALWAYS, "Balanced", "Low latency", "Quality", "Performance", "Custom"),
-                slider("target", "Target FPS", "Maximum assisted rate. Fast real frames pass through. Game and display limits still apply.", 30, 240, " FPS",
-                        config -> config.target, (config, value) -> config.target = value, on), mode, nativeOnly, meter),
-                group("session", readout("status", "Effective", "Current path and assisted target, or why generation is idle. Lite skips object search and repair. Rotation has no depth. Backoff shows real frames only.", FrameMeter.INSTANCE::status),
+                option(Integer.class, "target", "Target FPS", "Display Hz follows your monitor. Drag right for a fixed target. Minecraft's FPS limit controls real frames. VSync caps the total at your refresh rate.",
+                        config -> config.target == 0 ? 20 : config.target, (config, value) -> config.target = value == 20 ? 0 : value, on)
+                        .setControl(control -> new SliderControl(control, 20, 600, 10,
+                                value -> Component.literal(value == 20 ? "Display Hz" : value + " FPS"))).build(), nativeOnly, meter),
+                group("session", readout("status", "Effective", "Shows the current mode and target. Lite uses a cheaper picture to keep up. Rotation means depth is unavailable or off.", FrameMeter.INSTANCE::status),
                         toggle("reset", "Restore defaults", "Apply to reset every page, including stored Custom tuning and meter position. Undo cancels this request.",
                                 config -> false, (config, value) -> reset = value, ALWAYS)));
 
-        var adaptive = toggle("adaptive", "Auto backoff", "Reduce work after late frames or expensive GPU passes, then try full quality again. Leave on for normal play.",
-                config -> config.adaptive, (config, value) -> config.adaptive = value, on);
-        BooleanSupplier governor = () -> on.getAsBoolean() && adaptive.getValue();
-        BooleanSupplier interpolate = () -> on.getAsBoolean() && mode.getValue() == Settings.Mode.INTERPOLATE;
-        page(event, "pacing", "Pacing", group("limits",
-                toggle("refresh", "Limit to refresh", "Respect the current monitor even with VSync off. VSync and the game cap always take priority.",
-                        config -> config.followRefresh, (config, value) -> config.followRefresh = value, on),
-                slider("minimum", "Real FPS floor", "Stop below this render rate. Lower values keep fills active during heavy scenes but motion becomes less reliable.", 15, 90, " FPS",
-                        config -> config.minimum, (config, value) -> config.minimum = value, on),
-                slider("fills", "Fills per gap", "Limit consecutive intermediate frames. Two can cover a 50 FPS source on a 120 Hz screen.", 1, 4, "",
-                        config -> config.fills, (config, value) -> config.fills = value, on),
-                slider("age", "Max source age", "Reject stale snapshots. Increase for uneven rendering at the cost of more visible prediction errors.", 5, 60, " ms",
-                        config -> config.maxAge, (config, value) -> config.maxAge = value, on),
-                slider("queue", "Queue budget", "Late real frames trigger backoff. This also limits how long interpolation may hold a real frame.", 2, 50, " ms",
-                        config -> config.queueMillis, (config, value) -> config.queueMillis = value, on),
-                slider("delay", "Blend delay", "Interpolation trades input response for smoother motion. Allow at least one display interval in both delay and queue budget.", 4, 40, " ms",
-                        config -> config.delay, (config, value) -> config.delay = value, interpolate),
-                slider("slack", "Safety margin", "Reserve this much source age for drawing a predicted frame. Raise to skip risky fills sooner.", 0, 40, "tenths",
-                        config -> config.slack, (config, value) -> config.slack = value, on)),
-                group("governor", adaptive,
-                        slider("gpu", "GPU budget", "GPU time per sampled synthesis pass. Reduce for more headroom. Without timer queries the queue still detects load.", 2, 80, "tenths",
-                                config -> config.gpuTenths, (config, value) -> config.gpuTenths = value, governor),
-                        slider("recovery", "Recovery time", "How long to rest under sustained pressure. A longer recovery avoids rapid quality changes.", 100, 3000, " ms",
-                                config -> config.recovery, (config, value) -> config.recovery = value, governor)));
-
+        var mode = choice("mode", "Camera timing", "Predict reacts immediately but can overshoot a turn. Blend waits for the next render before predicting. Auto waits up to one refresh. All three fill longer gaps.", Settings.Mode.class,
+                config -> config.mode, (config, value) -> config.mode = value, on, "Auto", "Predict", "Blend");
         var depth = toggle("depth", "Use scene depth", "Use AuramBliss motion and depth for parallax. Turn off for a rotation-only comparison. Requires AuramBliss TAA.",
                 config -> config.depth, (config, value) -> config.depth = value, on);
         BooleanSupplier scene = () -> on.getAsBoolean() && depth.getValue();
         var objects = toggle("objects", "Object motion", "Estimate local motion on moving geometry. Disable to compare camera reprojection alone.",
                 config -> config.objects, (config, value) -> config.objects = value, scene);
         BooleanSupplier search = () -> scene.getAsBoolean() && objects.getValue();
-        page(event, "motion", "Motion", group("camera_motion",
-                slider("horizon", "Prediction limit", "Maximum time to project ahead. Shorter limits reduce overshoot after sudden stops.", 1, 50, " ms",
-                        config -> config.horizon, (config, value) -> config.horizon = value, () -> on.getAsBoolean() && !interpolate.getAsBoolean()),
+        page(event, "motion", "Motion", group("camera_motion", mode,
                 slider("clamp", "Travel limit", "Clamp camera displacement in display pixels to keep fast turns from exposing wide borders.", 4, 256, " px",
                         config -> config.maxMotion, (config, value) -> config.maxMotion = value, on),
                 slider("camera", "Camera strength", "100% follows the camera. Smaller values favor stability and can make the next real frame jump.", 0, 125, "%",
@@ -174,7 +149,7 @@ final class FlowPage implements OptionStorage<Settings> {
                         slider("confidence", "Min confidence", "Raise to keep fewer, stronger matches. Lower to follow more objects at the risk of false motion.", 10, 100, "%",
                                 config -> config.confidence, (config, value) -> config.confidence = value, search)));
 
-        BooleanSupplier blend = () -> scene.getAsBoolean() && interpolate.getAsBoolean();
+        BooleanSupplier blend = () -> scene.getAsBoolean() && mode.getValue() != Settings.Mode.PREDICT;
         page(event, "surfaces", "Surfaces", group("edges",
                 slider("tolerance", "Depth tolerance", "Relative depth difference allowed at a match. Lower values reject more background across silhouettes.", 1, 50, "%",
                         config -> config.depthTolerance, (config, value) -> config.depthTolerance = value, scene),
@@ -186,7 +161,7 @@ final class FlowPage implements OptionStorage<Settings> {
                         config -> config.history, (config, value) -> config.history = value, blend)),
                 group("protection",
                         toggle("reactive", "Hold fire animation", "Use fresh fire and emissive colors instead of blending old animation. Object search always excludes these pixels.",
-                                config -> config.reactive, (config, value) -> config.reactive = value, blend),
+                                config -> config.reactive, (config, value) -> config.reactive = value, on),
                         slider("transparency", "Glass and water", "Higher protection favors rotation over uncertain depth motion through transparent surfaces.", 0, 100, "%",
                                 config -> config.transparency, (config, value) -> config.transparency = value, scene),
                         slider("particles", "Particle protection", "Favor rotation over depth for particles. Raise if sparks streak during strafing.", 0, 100, "%",

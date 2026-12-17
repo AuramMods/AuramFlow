@@ -23,6 +23,7 @@ public final class Replay {
     private final Path request = Path.of("flow-command");
     private long next;
     private long period, deadline;
+    private int minimumRate, maximumRate;
     private float yawSpeed, strafe;
     private boolean movingCow;
     private boolean tooltip;
@@ -55,6 +56,10 @@ public final class Replay {
             var window = Minecraft.getInstance().getWindow();
             Recorder.arm(capture, window.getWidth(), window.getHeight());
             capture = null;
+        }
+        if (maximumRate > minimumRate) {
+            double wave = .5 + .5 * Math.sin(System.nanoTime() / 350_000_000d);
+            period = Math.round(1_000_000_000d / (minimumRate + (maximumRate - minimumRate) * wave));
         }
         if (period > 0) {
             long now = System.nanoTime();
@@ -93,8 +98,10 @@ public final class Replay {
             Files.delete(request);
             if (command.startsWith("sweep ")) {
                 String[] arguments = command.split(" ");
-                int rate = Integer.parseInt(arguments[1]);
-                period = rate == 0 ? 0 : 1_000_000_000L / rate;
+                String[] rates = arguments[1].split(":");
+                minimumRate = Integer.parseInt(rates[0]);
+                maximumRate = Integer.parseInt(rates[rates.length - 1]);
+                period = minimumRate == 0 ? 0 : 1_000_000_000L / minimumRate;
                 yawSpeed = Float.parseFloat(arguments[2]);
                 strafe = arguments.length == 5 ? Float.parseFloat(arguments[4]) : 0;
                 deadline = 0;

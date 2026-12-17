@@ -19,7 +19,7 @@ public final class Settings {
     public enum Anchor { CENTER, LEFT, RIGHT }
     public enum Debug { NORMAL, DEPTH, MOTION, CONFIDENCE, MATERIAL, LAYERS, OBJECTS }
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
-    private static final Set<String> PERSONAL = Set.of("enabled", "nativeOnly", "target", "followRefresh", "debug", "meter",
+    private static final Set<String> PERSONAL = Set.of("enabled", "nativeOnly", "target", "debug", "meter",
             "format", "anchor", "offsetX", "offsetY", "scale", "sampleMillis");
 
     private static final class Store {
@@ -30,18 +30,11 @@ public final class Settings {
     public Preset preset = Preset.BALANCED;
     private JsonObject custom;
     public boolean nativeOnly;
-    public boolean followRefresh = true;
-    public int queueMillis = 13;
 
     public boolean enabled = true;
-    public int target = 120;
-    public int minimum = 30;
-    public int fills = 2;
-    public int maxAge = 25;
-    public int horizon = 18;
+    public int target;
     public Mode mode = Mode.AUTO;
     public Debug debug = Debug.NORMAL;
-    public int delay = 16;
     public int maxMotion = 96;
     public int camera = 100;
     public int depthTolerance = 12;
@@ -62,10 +55,6 @@ public final class Settings {
     public int passes = 2;
     public int objectStrength = 85;
     public int confidence = 55;
-    public int gpuTenths = 25;
-    public int recovery = 600;
-    public int slack = 6;
-    public boolean adaptive = true;
     public boolean minimap = true;
     public boolean menus = true;
     public boolean book = true;
@@ -87,10 +76,10 @@ public final class Settings {
         return JSON.fromJson(JSON.toJson(this), Settings.class);
     }
 
-    public int effectiveTarget(int limit, int refresh, boolean vsync) {
+    public int effectiveTarget(int refresh, boolean vsync) {
         if (!enabled || nativeOnly) return 0;
-        int fps = Math.min(target, limit);
-        return refresh > 0 && (followRefresh || vsync) ? Math.min(fps, refresh) : fps;
+        if (target == 0) return refresh > 0 ? refresh : 120;
+        return refresh > 0 && vsync ? Math.min(target, refresh) : target;
     }
 
     private JsonObject tuning() {
@@ -106,28 +95,19 @@ public final class Settings {
         switch (name) {
             case LATENCY -> {
                 defaults.mode = Mode.PREDICT;
-                defaults.queueMillis = 8;
-                defaults.horizon = 11;
-                defaults.maxAge = 17;
-                defaults.fills = 1;
                 defaults.objects = false;
             }
             case QUALITY -> {
                 defaults.mode = Mode.INTERPOLATE;
-                defaults.delay = 20;
-                defaults.queueMillis = 22;
-                defaults.maxAge = 32;
                 defaults.spacing = 4;
                 defaults.passes = 3;
                 defaults.edge = 2;
-                defaults.gpuTenths = 35;
             }
             case PERFORMANCE -> {
+                defaults.mode = Mode.PREDICT;
                 defaults.objects = false;
                 defaults.repair = 0;
                 defaults.history = 0;
-                defaults.gpuTenths = 14;
-                defaults.recovery = 1000;
             }
         }
         return defaults;
@@ -155,7 +135,6 @@ public final class Settings {
 
     private static void normalize(Settings settings) {
         if (settings.preset == null) settings.preset = Preset.CUSTOM;
-        settings.queueMillis = Math.max(2, Math.min(50, settings.queueMillis));
         if (settings.mode == null) settings.mode = Mode.AUTO;
         if (settings.debug == null) settings.debug = Debug.NORMAL;
         if (settings.anchor == null) settings.anchor = Anchor.CENTER;
@@ -166,12 +145,7 @@ public final class Settings {
         settings.guiStrength = Math.max(0, Math.min(125, settings.guiStrength));
         settings.mapStrength = Math.max(0, Math.min(125, settings.mapStrength));
         settings.mapClamp = Math.max(1, Math.min(20, settings.mapClamp));
-        settings.target = Math.max(30, Math.min(240, settings.target));
-        settings.minimum = Math.max(15, Math.min(90, settings.minimum));
-        settings.fills = Math.max(1, Math.min(4, settings.fills));
-        settings.maxAge = Math.max(5, Math.min(60, settings.maxAge));
-        settings.horizon = Math.max(1, Math.min(50, settings.horizon));
-        settings.delay = Math.max(4, Math.min(40, settings.delay));
+        if (settings.target != 0) settings.target = Math.max(30, Math.min(600, settings.target));
         settings.maxMotion = Math.max(4, Math.min(256, settings.maxMotion));
         settings.camera = Math.max(0, Math.min(125, settings.camera));
         settings.depthTolerance = Math.max(1, Math.min(50, settings.depthTolerance));
@@ -185,18 +159,22 @@ public final class Settings {
         settings.passes = Math.max(1, Math.min(3, settings.passes));
         settings.objectStrength = Math.max(0, Math.min(125, settings.objectStrength));
         settings.confidence = Math.max(10, Math.min(100, settings.confidence));
-        settings.gpuTenths = Math.max(2, Math.min(80, settings.gpuTenths));
-        settings.recovery = Math.max(100, Math.min(3000, settings.recovery));
-        settings.slack = Math.max(0, Math.min(40, settings.slack));
         settings.sampleMillis = Math.max(250, Math.min(3000, Math.round(settings.sampleMillis / 250f) * 250));
     }
 
     static Settings load(Path file) {
         if (!Files.exists(file)) return new Settings();
         try (var input = Files.newBufferedReader(file)) {
-            Settings settings = JSON.fromJson(input, Settings.class);
+            JsonObject saved = JSON.fromJson(input, JsonObject.class);
+            Settings settings = JSON.fromJson(saved, Settings.class);
             if (settings != null) {
                 normalize(settings);
+                if (saved.has("minimum")) {
+                    if (settings.target == 120) settings.target = 0;
+                    if (settings.preset == Preset.PERFORMANCE) settings.mode = Mode.PREDICT;
+                    if (settings.preset == Preset.CUSTOM && settings.tuning().equals(profile(Preset.QUALITY).tuning()))
+                        settings.preset = Preset.QUALITY;
+                }
                 if (settings.preset != Preset.CUSTOM && !settings.tuning().equals(profile(settings.preset).tuning()))
                     settings.preset = Preset.CUSTOM;
                 if (settings.custom != null) {

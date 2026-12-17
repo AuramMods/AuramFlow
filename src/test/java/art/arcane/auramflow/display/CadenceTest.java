@@ -1,6 +1,7 @@
 package art.arcane.auramflow.display;
 
 import art.arcane.auramflow.FrameMeter;
+import art.arcane.auramflow.Settings;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -10,20 +11,6 @@ import static art.arcane.auramflow.display.Cadence.Action.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CadenceTest {
-    @Test void completedSwapsRevealBacklogEvenWhenPickupIsFast() {
-        var load = new LoadControl();
-        for (int sample = 0; sample < 20; sample++) {
-            assertFalse(load.overloaded(16, 8, 13));
-            assertFalse(load.overloaded(26, 8, 22));
-            assertFalse(load.overloaded(32, 16, 13));
-        }
-        assertFalse(load.overloaded(42, 8, 13));
-        for (int sample = 0; sample < 3; sample++) assertFalse(load.overloaded(8, 8, 13));
-        assertFalse(load.overloaded(31, 8, 13));
-        assertFalse(load.overloaded(22, 8, 13));
-        assertTrue(load.overloaded(19, 8, 13));
-    }
-
     @Test void cappedNativeRateCanExitAssistanceWithoutReenteringOnSmallFluctuations() {
         assertTrue(Cadence.nativeEnough(119.5, 120, true));
         assertTrue(Cadence.nativeEnough(59.8, 60, true));
@@ -45,39 +32,52 @@ class CadenceTest {
         assertFalse(menu.compatible(later));
     }
 
-    @Test void repeatedOverrunsReduceWorkThenRecoverThroughAProbe() {
+    @Test void overloadReducesCostWithoutSuspendingGeneration() {
         var load = new LoadControl();
-        load.observe(1, false, 1, 600);
-        assertEquals(LoadControl.Tier.LIGHT, load.tier(2));
-        load.observe(3, false, 2, 600);
-        load.observe(4, true, 2, 600);
-        assertEquals(LoadControl.Tier.REST, load.tier(100));
-        assertEquals(LoadControl.Tier.LIGHT, load.tier(700));
-        assertEquals(LoadControl.Tier.FULL, load.tier(910));
+        load.observe(1, 8, 5, false);
+        assertEquals(LoadControl.Tier.FULL, load.tier(2));
+        load.observe(3, 8, 1, true);
+        assertEquals(LoadControl.Tier.LIGHT, load.tier(4));
+        for (int sample = 5; sample < 20; sample++) load.observe(sample, 8, 10, true);
+        assertEquals(LoadControl.Tier.LIGHT, load.tier(100));
+        assertEquals(LoadControl.Tier.FULL, load.tier(500_000_020));
     }
 
-    @Test void delayedSamplesFollowTheActualPairAndExpire() {
+    @Test void onlyBlendMotionNotAlreadyPredicted() {
         var clock = new Cadence();
-        clock.configure(125);
-        clock.pair(20_000_000);
-        assertEquals(-0.65f, clock.interpolate(22_000_000, 0, 20_000_000, 17_000_000, 25_000_000), .0001f);
-        assertEquals(-0.25f, clock.interpolate(30_000_000, 0, 20_000_000, 17_000_000, 25_000_000));
-        assertEquals(0, clock.interpolate(40_000_000, 0, 20_000_000, 17_000_000, 25_000_000));
-        assertEquals(0, clock.interpolate(80_000_000, 0, 80_000_000, 15_000_000, 25_000_000));
-        assertEquals(0, clock.interpolate(15_000_000, 20_000_000, 20_000_000, 15_000_000, 25_000_000));
-        assertEquals(0, clock.interpolate(19_000_000, 0, 12_000_000, 16_000_000, 25_000_000));
+        clock.configure(120);
+        clock.pair(50_000_000, Settings.Mode.AUTO, false, .6f);
+        assertEquals(-.2f, clock.interpolate(0), .0001f);
+        clock.blended(-.2f);
+        assertEquals(0, clock.interpolate(clock.period()));
+        clock.pair(50_000_000, Settings.Mode.INTERPOLATE, false, 1.05f);
+        assertEquals(0, clock.interpolate(0));
+        clock.pair(50_000_000, Settings.Mode.INTERPOLATE, false, 0);
+        assertEquals(-.75f, clock.interpolate(0));
+        assertEquals(0, clock.interpolate(Cadence.STALL));
+        clock.pair(0, Settings.Mode.PREDICT, false, 0);
+        assertEquals(0, clock.predict(clock.period()));
+    }
+
+    @Test void stationarySceneUsesTheWholePairEvenOnPerformance() {
+        var clock = new Cadence();
+        clock.configure(120);
+        clock.pair(50_000_000, Settings.Mode.PREDICT, true, 0);
+        for (int slot = 0; slot < 5; slot++) {
+            float phase = clock.interpolate(slot * clock.period());
+            assertEquals((slot - 5) / 6f, phase, .0001f);
+            clock.blended(phase);
+        }
+        assertEquals(0, clock.interpolate(5 * clock.period()));
     }
 
     @Test void interpolationReservesOneSlotForEveryRealArrival() {
         var clock = new Cadence();
         clock.configure(120);
         int count = 0;
-        for (long now = 12_500_000; now <= 1_000_000_000; now += 12_500_000) {
-            clock.pair(12_500_000);
-            if (clock.interpolate(now, now - 12_500_000, now, 16_000_000, 25_000_000) < 0) {
-                clock.presented(now, now, false);
-                count++;
-            }
+        for (int frame = 0; frame < 80; frame++) {
+            clock.pair(12_500_000, Settings.Mode.INTERPOLATE, false, 0);
+            if (clock.interpolate(0) < 0) count++;
         }
         assertEquals(40, count);
     }
@@ -96,41 +96,85 @@ class CadenceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {50, 60, 80, 120, 144, 240})
+    @ValueSource(ints = {15, 20, 25, 27, 30, 45, 50, 60, 80, 90, 120, 144, 240})
     void tracksSlotsWithFreshRealPriority(int rate) {
         var clock = new Cadence();
         clock.configure(120);
-        int previous = -1, reals = 0, fills = 0, longest = 0;
+        int previous = -1, reals = 0, fills = 0;
         for (int slot = 0; slot < 1200; slot++) {
             long now = 1_000_000_000L + slot * clock.period();
             int source = slot * rate / 120;
-            var action = clock.choose(now, source > previous, true, 0, 25_000_000, 2);
+            var action = clock.choose(now, source > previous, true, 0);
             assertEquals(source > previous ? REAL : FILL, action);
             if (action == REAL) reals++; else fills++;
-            clock.presented(now, now + 500_000, action == REAL);
-            longest = Math.max(longest, clock.streak());
+            clock.presented(now, now + 500_000);
             previous = source;
         }
         assertEquals(10 * Math.min(rate, 120), reals);
         assertEquals(10 * Math.max(120 - rate, 0), fills);
-        assertEquals(rate < 60 ? 2 : rate < 120 ? 1 : 0, longest);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {120, 360})
+    void fillsThroughRateChangesOnEveryPreset(int refresh) {
+        int[] rates = {45, 54, 72, 90, 80, 63, 50, 27, 20, 15, 20, 45, 60};
+        for (Settings.Mode mode : Settings.Mode.values()) {
+            var clock = new Cadence();
+            clock.configure(refresh);
+            long arrival = 1_000_000_000L, lastReal = arrival, submitted = arrival;
+            float prediction = 0;
+            boolean held = false;
+            int source = 0, reals = 0, fills = 0;
+            for (int slot = 0; slot < refresh * 10; slot++) {
+                long now = 1_000_000_000L + slot * clock.period();
+                if (!held && now >= arrival) {
+                    long gap = arrival - submitted;
+                    clock.pair(gap == 0 ? 1_000_000_000L / rates[0] : gap, mode, false, prediction);
+                    submitted = arrival;
+                    arrival += 1_000_000_000L / rates[source++ % rates.length];
+                    held = true;
+                }
+                assertEquals(held ? REAL : FILL, clock.choose(now, held, true, now - submitted));
+                if (held) {
+                    float phase = clock.interpolate(now - submitted);
+                    if (phase < 0 && now < arrival) {
+                        assertTrue(phase > -1);
+                        clock.blended(phase);
+                        fills++;
+                    } else {
+                        held = false;
+                        lastReal = now;
+                        prediction = 0;
+                        reals++;
+                    }
+                } else {
+                    float phase = clock.predict(now - lastReal);
+                    assertTrue(phase > prediction && phase < 2);
+                    prediction = phase;
+                    fills++;
+                }
+                clock.presented(now, now + 500_000);
+            }
+            assertEquals(refresh * 10, reals + fills);
+            assertEquals(source, reals + (held ? 1 : 0));
+            assertTrue(reals > 350 && reals < 450);
+        }
     }
 
     @Test void neverBurstsOrExtrapolatesThroughStalls() {
         var clock = new Cadence();
         clock.configure(120);
         long start = 4_000_000_000L;
-        clock.presented(start, start, true);
-        assertEquals(WAIT, clock.choose(start + 100_000, true, true, 0, 20_000_000, 2));
-        assertEquals(IDLE, clock.choose(start + 90_000_000, false, true, 90_000_000, 20_000_000, 2));
-        assertEquals(REAL, clock.choose(start + 90_000_000, true, true, 90_000_000, 20_000_000, 2));
-        clock.presented(start + 90_000_000, start + 91_000_000, true);
-        assertEquals(WAIT, clock.choose(start + 92_000_000, false, true, 2_000_000, 20_000_000, 2));
-        assertEquals(IDLE, clock.choose(clock.deadline(), false, false, 0, 20_000_000, 2));
-        clock.presented(clock.deadline(), clock.deadline(), false);
-        assertEquals(IDLE, clock.choose(clock.deadline(), false, true, 0, 20_000_000, 1));
+        clock.presented(start, start);
+        assertEquals(WAIT, clock.choose(start + 100_000, true, true, 0));
+        assertEquals(FILL, clock.choose(start + 90_000_000, false, true, 90_000_000));
+        assertEquals(IDLE, clock.choose(start + Cadence.STALL, false, true, Cadence.STALL));
+        assertEquals(REAL, clock.choose(start + Cadence.STALL, true, true, Cadence.STALL));
+        clock.presented(start + 90_000_000, start + 91_000_000);
+        assertEquals(WAIT, clock.choose(start + 92_000_000, false, true, 2_000_000));
+        assertEquals(IDLE, clock.choose(clock.deadline(), false, false, 0));
         clock.configure(90);
-        assertEquals(REAL, clock.choose(clock.deadline(), true, false, 0, 0, 0));
+        assertEquals(REAL, clock.choose(clock.deadline(), true, false, 0));
     }
 
     @Test void ignoresRepeatsAndExpiresOldSubmissions() {

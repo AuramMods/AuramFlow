@@ -32,7 +32,6 @@ public final class FrameMeter {
 
     public String status() {
         if (tier.equals("OFF")) return status;
-        if (tier.equals("REST")) return "Backoff";
         return status + " " + target + (tier.equals("LIGHT") ? " Lite" : "");
     }
 

@@ -9,7 +9,7 @@ record View(long time, int scene, float yaw, float pitch, double east, double up
     }
 
     boolean continuous(View before) {
-        if (before == null || before.scene != scene || time <= before.time || time - before.time > 100_000_000L) return false;
+        if (before == null || before.scene != scene || time <= before.time || time - before.time > Cadence.STALL) return false;
         double dx = east - before.east, dy = up - before.up, dz = south - before.south;
         return dx * dx + dy * dy + dz * dz < 16 && Math.abs(delta(before.yaw, yaw)) < 32
                 && Math.abs(pitch - before.pitch) < 28 && Math.abs(projection.m11() - before.projection.m11()) < 0.2f;

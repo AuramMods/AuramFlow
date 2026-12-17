@@ -77,7 +77,7 @@ public final class Recorder {
             trace.setLength(0);
             lastFlush = now;
         }
-        if (frames.size() < 6) return;
+        if (frames.size() < (sequence != null && sequence.startsWith("span") ? 10 : 6)) return;
         int bound = glGetInteger(GL_TEXTURE_BINDING_2D);
         for (Image frame : frames) {
             glBindTexture(GL_TEXTURE_2D, frame.texture());

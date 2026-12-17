@@ -26,12 +26,10 @@ public final class Display {
     private Snapshot writing;
     private View view;
     private long sequence, lastView, refreshAt, resumeAt;
-    private long backlogUntil;
     private int refresh, target;
     private int surface, pipeline;
     private double intervalNanos;
     private boolean failed;
-    private boolean entityMotion;
     private String reason;
     private static long renderStart;
 
@@ -133,7 +131,6 @@ public final class Display {
         if (active == null) return;
         active.reason = "No world";
         active.view = null;
-        active.entityMotion = false;
         active.surface = active.pipeline = 0;
         if (active.writing != null) {
             active.presenter.discard(active.writing);
@@ -188,12 +185,6 @@ public final class Display {
         layer.finish(map ? Layer.Type.MAP : Layer.Type.MENU, glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING));
     }
 
-    public static void entity(net.minecraft.world.entity.Entity entity) {
-        if (active == null || active.view == null || active.entityMotion) return;
-        if (entity.distanceToSqr(entity.xOld, entity.yOld, entity.zOld) > 0.0001 || Math.abs(entity.yRotO - entity.getYRot()) > 1)
-            active.entityMotion = true;
-    }
-
     public static void surface(int texture, int width, int height, int pipeline) {
         if (active == null || active.view == null) return;
         var main = Minecraft.getInstance().getMainRenderTarget();
@@ -227,26 +218,22 @@ public final class Display {
             refresh = mode == null ? game.getWindow().getRefreshRate() : mode.refreshRate();
             refreshAt = now + 500_000_000L;
         }
-        target = settings.effectiveTarget(game.getWindow().getFramerateLimit(), refresh, output.interval != 0);
-        long delta = now - lastView;
+        target = settings.effectiveTarget(refresh, output.interval != 0);
+        long delta = lastView == 0 ? 0 : now - lastView;
         lastView = now;
-        if (delta > 150_000_000L || delta <= 0) {
+        if (delta <= 0) {
             reason = "Warm-up";
             intervalNanos = 0;
             return;
         }
-        intervalNanos = intervalNanos == 0 ? delta : intervalNanos + 0.09 * (delta - intervalNanos);
+        intervalNanos = intervalNanos == 0 || delta > Cadence.STALL ? Math.min(delta, Cadence.STALL)
+                : intervalNanos + 0.09 * (delta - intervalNanos);
         double fps = 1.0e9 / intervalNanos;
         if (target <= 0) { reason = "Frame cap"; return; }
-        if (settings.adaptive && settings.debug == Settings.Debug.NORMAL) {
-            if (presenter != null && presenter.backlogged) backlogUntil = now + settings.recovery * 1_000_000L;
-            if (now < backlogUntil) { reason = "Swap backlog"; return; }
-        }
         if (now < resumeAt && settings.debug == Settings.Debug.NORMAL) { reason = "Cooling down"; return; }
-        if (settings.debug == Settings.Debug.NORMAL && (target <= settings.minimum || fps < settings.minimum - (presenter == null ? 0 : 4)
-                || Cadence.nativeEnough(fps, target, presenter != null))) {
-            if (presenter != null) resumeAt = now + 500_000_000L;
-            reason = target <= settings.minimum ? "Cap below floor" : fps < settings.minimum ? "Below floor" : "At target";
+        if (settings.debug == Settings.Debug.NORMAL && Cadence.nativeEnough(fps, target, presenter != null)) {
+            if (presenter != null) resumeAt = now + 100_000_000L;
+            reason = "At target";
             return;
         }
         reason = "Resize";
@@ -277,7 +264,6 @@ public final class Display {
         try {
             writing.begin(targetBuffer, view, Settings.current(), target, surface, pipeline, sequence + 1);
             writing.renderStart = renderStart;
-            writing.entityMotion = entityMotion;
         } catch (RuntimeException failure) {
             presenter.discard(writing);
             writing = null;

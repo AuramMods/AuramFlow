@@ -73,6 +73,28 @@ vec3 compose(vec2 size, vec3 result, vec3 original, vec3 finalPixel) {
     return clamp(mix(background, content, pose.w), 0.0, 1.0);
 }
 
+bool holdScene(float kind) {
+    return locked(kind) || (kind == 5.0 && protection.x > 0.0);
+}
+
+vec3 sceneSample(vec3 original, vec4 base) {
+    if (policy.x > 0 && (holdScene(base.w) || holdScene(texture(priorSurface,uv).w))) return original;
+    float phase = 1.0 + movement.y;
+    vec3 past = texture(history,uv).rgb;
+    vec3 blend = mix(past,original,phase);
+    vec3 matchData = texture(flow,uv).xyz;
+    if (matchData.z < .45 || movement.x == 0.0) return blend;
+    vec2 shift = matchData.xy * movement.x;
+    vec2 later = uv - shift * (1.0-phase);
+    vec2 earlier = uv + shift * phase;
+    if (!inside(later) || !inside(earlier)) return blend;
+    if (policy.x > 0 && (holdScene(texture(surface,later).w) || holdScene(texture(priorSurface,earlier).w))) return blend;
+    vec3 forward = texture(history,earlier).rgb;
+    vec3 backward = texture(world,later).rgb;
+    float improvement = peak(abs(original-past)) - peak(abs(forward-backward));
+    return mix(blend, mix(forward,backward,phase), smoothstep(.005,.055,improvement) * matchData.z);
+}
+
 void main() {
     vec4 position = sourceFromTarget * vec4(uv * 2.0 - 1.0, 0.0, 1.0);
     vec2 size = vec2(textureSize(world, 0));
@@ -81,7 +103,18 @@ void main() {
     vec3 original = texture(world, uv).rgb;
     vec3 finalPixel = texture(composite, uv).rgb;
     vec4 base = policy.x > 0 ? texture(surface, uv) : vec4(0,0,1,1);
+    if (movement.z > 0.0) {
+        color = vec4(compose(size,sceneSample(original,base),original,finalPixel),1.0);
+        return;
+    }
     vec2 sampleUV = uv + rotation;
+    if (movement.z < 0.0 && policy.y == 0) {
+        vec4 seed = policy.x > 0 ? texture(surface,sampleUV) : base;
+        sampleUV = uv + displacement(seed,rotation,size);
+        if (!inside(sampleUV) || locked(base.w) || locked(seed.w) || (policy.x > 0 && locked(texture(surface,sampleUV).w))) sampleUV = uv;
+        color = vec4(compose(size,texture(world,sampleUV).rgb,original,finalPixel),1.0);
+        return;
+    }
     float confidence = 1.0;
     vec4 field = base;
     if (policy.x > 0) {
