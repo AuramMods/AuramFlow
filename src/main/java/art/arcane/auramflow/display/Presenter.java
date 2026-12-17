@@ -117,7 +117,7 @@ final class Presenter implements Runnable {
         clock.configure(next.fps);
         measure(held, now);
         boolean continuous = held.follows(current) && held.fps == current.fps;
-        stationary = continuous && !held.moving(current, 1);
+        stationary = continuous && (!held.moving(current, 1) || held.view.idleSway(current.view, held.height));
         long gap = continuous ? held.view.time() - current.view.time() : 0;
         clock.pair(gap, held.settings.mode, stationary, lastPrediction);
         sceneChanged = false;

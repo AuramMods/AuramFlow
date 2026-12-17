@@ -35,6 +35,12 @@ Reduced client, native macOS OpenGL 4.1 Metal 91.7, revision `0ee71b2`. The repl
 
 The paced variable pan kept about the same real throughput, but Balanced added 8.56 ms to median real render-to-swap time. Artificially spacing renders leaves GPU headroom. It does not model a laptop that needs the entire GPU for each of its 20 renders per second.
 
+### Standing still with CameraOverhaul
+
+The full pack exposed a case the first rain test missed. With the player's aim and eye position fixed, CameraOverhaul still moved the view by a median 0.14 pixels per render. AuramFlow kept switching to turn prediction. In a reduced client with the pack's camera settings and a moving cow, Performance delivered 97.2 swaps/s and Quality 100.9 at 20 real FPS. Both failed the stationary image check.
+
+AuramFlow now treats less than one pixel of drift as idle only when aim and eye position stay fixed. In the repeat run, Performance delivered 99.7G / 20.0R and Quality 100.0G / 20.0R. Both image sequences progressed between real endpoints. The 99th percentile swap interval fell from 25.96 to 13.10 ms in Performance and from 24.04 to 12.40 ms in Quality. The tradeoff is about 66 ms median render-to-swap time while standing still. The QA limiter now checks its deadline again after early wakeups. That change only affects the replay mod.
+
 ## 360 FPS target with VSync off
 
 Same reduced client and physical **120 Hz** panel. These are software submissions with a manual 360 target, not proof of 360 Hz scanout. This and the full-pack table used `6a2fb17`, before the stationary timing adjustment. The moving camera path is unchanged.

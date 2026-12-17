@@ -239,7 +239,9 @@ public final class Display {
         reason = "Resize";
         var camera = game.gameRenderer.getMainCamera();
         var position = camera.getPosition();
+        var subject = game.getCameraEntity();
         view = new View(now, System.identityHashCode(game.level), camera.getYRot(), camera.getXRot(),
+                subject == null ? camera.getYRot() : subject.getYRot(), subject == null ? camera.getXRot() : subject.getXRot(),
                 position.x, position.y, position.z, new Matrix4f(projection));
     }
 

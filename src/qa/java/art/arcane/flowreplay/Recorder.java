@@ -23,6 +23,18 @@ public final class Recorder {
     private static boolean moving;
     private static String sequence;
     private static int width, height;
+    private static final StringBuilder cameras = new StringBuilder();
+
+    public static void camera(float playerYaw, float playerPitch, float yaw, float pitch, net.minecraft.world.phys.Vec3 eye) {
+        cameras.append(FrameMeter.INSTANCE.produced() + 1).append(',').append(System.nanoTime()).append(',')
+                .append(playerYaw).append(',').append(playerPitch).append(',').append(yaw).append(',').append(pitch)
+                .append(',').append(eye.x).append(',').append(eye.y).append(',').append(eye.z).append('\n');
+        if (cameras.length() < 2048) return;
+        try {
+            Files.writeString(Path.of("flow-camera.csv"), cameras, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (Exception error) { throw new IllegalStateException(error); }
+        cameras.setLength(0);
+    }
 
     public static void arm(String name, int screenWidth, int screenHeight) {
         width = screenWidth;

@@ -2,7 +2,8 @@ package art.arcane.auramflow.display;
 
 import org.joml.Matrix4f;
 
-record View(long time, int scene, float yaw, float pitch, double east, double up, double south, Matrix4f projection) {
+record View(long time, int scene, float yaw, float pitch, float aimYaw, float aimPitch,
+            double east, double up, double south, Matrix4f projection) {
     static float delta(float from, float to) {
         float angle = (to - from) % 360;
         return angle >= 180 ? angle - 360 : angle < -180 ? angle + 360 : angle;
@@ -15,8 +16,10 @@ record View(long time, int scene, float yaw, float pitch, double east, double up
                 && Math.abs(pitch - before.pitch) < 28 && Math.abs(projection.m11() - before.projection.m11()) < 0.2f;
     }
 
-    boolean turning(View before) {
-        return continuous(before) && Math.abs(delta(before.yaw, yaw)) + Math.abs(pitch - before.pitch) > 0.005f;
+    boolean idleSway(View before, int height) {
+        return aimYaw == before.aimYaw && aimPitch == before.aimPitch
+                && east == before.east && up == before.up && south == before.south
+                && pixels(before, 1, height) < 1;
     }
 
     float pixels(View before, float fraction, int height) {

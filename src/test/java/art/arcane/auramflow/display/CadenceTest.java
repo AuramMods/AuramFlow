@@ -109,13 +109,23 @@ class CadenceTest {
         assertEquals(2, View.delta(359, 1));
         assertEquals(-2, View.delta(1, 359));
         var projection = new Matrix4f().perspective(1.2f, 16f / 9f, 0.05f, 512);
-        var before = new View(1, 1, 359, 0, 0, 0, 0, projection);
-        var after = new View(16_000_001, 1, 1, 0, 0, 0, 0, projection);
-        assertTrue(after.turning(before));
+        var before = new View(1, 1, 359, 0, 359, 0, 0, 0, 0, projection);
+        var after = new View(16_000_001, 1, 1, 0, 1, 0, 0, 0, 0, projection);
+        assertTrue(after.continuous(before));
         assertTrue(after.sourceFromTarget(before, 0.5f).transformProject(new org.joml.Vector3f()).x > 0);
-        assertFalse(new View(2, 2, 1, 0, 0, 0, 0, projection).continuous(before));
-        assertFalse(new View(2, 1, 1, 0, 30, 0, 0, projection).continuous(before));
-        assertFalse(new View(2, 1, 90, 0, 0, 0, 0, projection).continuous(before));
+        assertFalse(new View(2, 2, 1, 0, 1, 0, 0, 0, 0, projection).continuous(before));
+        assertFalse(new View(2, 1, 1, 0, 1, 0, 30, 0, 0, projection).continuous(before));
+        assertFalse(new View(2, 1, 90, 0, 90, 0, 0, 0, 0, projection).continuous(before));
+    }
+
+    @Test void idleCameraSwayKeepsSceneInterpolationButSlowPlayerTurnsDoNot() {
+        var projection = new Matrix4f().perspective(1.2f, 1.6f, .05f, 512);
+        var prior = new View(1, 1, -8, 12, -8, 12, 3.5, 125, -22.5, projection);
+        var sway = new View(50_000_001, 1, -7.99f, 12.02f, -8, 12, 3.5, 125, -22.5, projection);
+        assertTrue(sway.idleSway(prior, 1200));
+        assertFalse(new View(2, 1, -7.99f, 12.02f, -7.99f, 12, 3.5, 125, -22.5, projection).idleSway(prior, 1200));
+        assertFalse(new View(2, 1, -7.99f, 12.02f, -8, 12, 3.52, 125, -22.5, projection).idleSway(prior, 1200));
+        assertFalse(new View(2, 1, -7.5f, 12, -8, 12, 3.5, 125, -22.5, projection).idleSway(prior, 1200));
     }
 
     @ParameterizedTest

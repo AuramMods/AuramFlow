@@ -48,6 +48,11 @@ public final class Replay {
     }
 
     private void render(TickEvent.RenderTickEvent event) {
+        if (event.phase == TickEvent.Phase.END && movingCow) {
+            var game = Minecraft.getInstance();
+            var camera = game.gameRenderer.getMainCamera();
+            if (game.player != null) Recorder.camera(game.player.getYRot(), game.player.getXRot(), camera.getYRot(), camera.getXRot(), camera.getPosition());
+        }
         if (event.phase != TickEvent.Phase.START) return;
         var player = Minecraft.getInstance().player;
         if (player == null) return;
@@ -63,7 +68,10 @@ public final class Replay {
         }
         if (period > 0) {
             long now = System.nanoTime();
-            if (deadline > now) LockSupport.parkNanos(deadline - now);
+            while (deadline > now && !Thread.currentThread().isInterrupted()) {
+                LockSupport.parkNanos(deadline - now);
+                now = System.nanoTime();
+            }
             deadline = Math.max(deadline + period, System.nanoTime() + period / 2);
         }
         if (yawSpeed != 0) {
