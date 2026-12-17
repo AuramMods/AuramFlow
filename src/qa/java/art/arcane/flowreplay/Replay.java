@@ -114,6 +114,8 @@ public final class Replay {
                 animateAt = System.nanoTime() + 65_000_000;
             } else if (command.startsWith("vsync ")) {
                 game.getWindow().updateVsync(Boolean.parseBoolean(command.substring(6)));
+            } else if (command.startsWith("cap ")) {
+                game.getWindow().setFramerateLimit(Integer.parseInt(command.substring(4)));
             } else if (command.startsWith("resize ")) {
                 String[] arguments = command.split(" ");
                 org.lwjgl.glfw.GLFW.glfwSetWindowSize(game.getWindow().getWindow(), Integer.parseInt(arguments[1]), Integer.parseInt(arguments[2]));
@@ -123,10 +125,10 @@ public final class Replay {
                 game.setWindowActive(true);
             } else if (command.equals("blur")) {
                 game.setWindowActive(false);
-            } else if (command.equals("open")) {
+            } else if (command.equals("open") || command.startsWith("open ")) {
                 var selection = EmbeddiumVideoOptionsScreen.class.getDeclaredField("tabFrameSelectedTab");
                 selection.setAccessible(true);
-                ((AtomicReference<Component>)selection.get(null)).set(Component.literal("AuramFlow"));
+                ((AtomicReference<Component>)selection.get(null)).set(Component.literal(command.equals("open") ? "Overview" : command.substring(5)));
                 var monitor = game.getWindow().findBestMonitor();
                 if (monitor != null && monitor.getModeCount() > 0) {
                     game.setScreen(new SodiumOptionsGUI(null));
@@ -146,8 +148,9 @@ public final class Replay {
                 var field = game.screen.getClass().getDeclaredField("pages");
                 field.setAccessible(true);
                 var pages = (List<OptionPage>)field.get(game.screen);
-                var page = pages.stream().filter(item -> item.getId().getModId().equals("auramflow")).findFirst().orElseThrow();
-                for (Option option : page.getOptions()) {
+                var options = pages.stream().filter(item -> item.getId().getModId().equals("auramflow"))
+                        .flatMap(page -> page.getOptions().stream()).toList();
+                for (Option option : options) {
                     String key = option.getId().getPath();
                     if (command.startsWith(key + "=")) {
                         String value = command.substring(key.length() + 1);
@@ -160,7 +163,8 @@ public final class Replay {
                 }
             }
             var meter = art.arcane.auramflow.FrameMeter.INSTANCE;
-            System.out.println("FLOW_OK " + command + " tier=" + meter.tier() + " gpu=" + meter.gpuNanos() + " screen=" + game.screen);
+            System.out.println("FLOW_OK " + command + " tier=" + meter.tier() + " gpu=" + meter.gpuNanos() + " state=" + meter.status()
+                    + " id=" + meter.produced() + " screen=" + game.screen);
         } catch (Exception failure) {
             failure.printStackTrace();
         }

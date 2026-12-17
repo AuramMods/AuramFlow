@@ -9,7 +9,7 @@ final class Snapshot {
     int width, height, world, composite;
     int surface, pipeline;
     private int reader;
-    long id, submitted, fence;
+    long id, submitted, fence, renderStart;
     int fps;
     Settings settings;
     View view;

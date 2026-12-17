@@ -9,13 +9,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(targets = "art.arcane.auramflow.display.Output", remap = false)
 abstract class ReadbackMixin {
-    @Inject(method = "swap", at = @At(value = "INVOKE", target = "Lorg/lwjgl/glfw/GLFW;glfwSwapBuffers(J)V"))
-    private void replay$copy(FrameMeter.Kind kind, long id, long time, float phase, CallbackInfo callback) {
+    @Inject(method = "present", at = @At(value = "INVOKE", target = "Lorg/lwjgl/glfw/GLFW;glfwSwapBuffers(J)V"))
+    private static void replay$copy(long window, FrameMeter.Kind kind, long id, long time, long start, float phase, CallbackInfo callback) {
         Recorder.before(kind, id);
     }
 
-    @Inject(method = "swap", at = @At("RETURN"))
-    private void replay$log(FrameMeter.Kind kind, long id, long time, float phase, CallbackInfo callback) {
+    @Inject(method = "present", at = @At(value = "INVOKE", target = "Lart/arcane/auramflow/FrameMeter;presented(JLart/arcane/auramflow/FrameMeter$Kind;JJJF)V", shift = At.Shift.AFTER))
+    private static void replay$log(long window, FrameMeter.Kind kind, long id, long time, long start, float phase, CallbackInfo callback) {
         Recorder.after(kind, id, time, phase);
     }
 }

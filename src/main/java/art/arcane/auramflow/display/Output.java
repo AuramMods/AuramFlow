@@ -13,6 +13,7 @@ final class Output {
     private final GLCapabilities capabilities;
     private final int read = glGenFramebuffers();
     volatile int interval;
+    long renderStart;
     private int appliedInterval = Integer.MIN_VALUE;
     private Warp warp;
     final GpuTimer timer = new GpuTimer();
@@ -71,6 +72,12 @@ final class Output {
             FrameMeter.INSTANCE.failure();
             throw new IllegalStateException("Display GL error during " + kind + ": " + error);
         }
+        present(window, kind, id, submitted, renderStart, fraction);
+    }
+
+    static void present(long window, FrameMeter.Kind kind, long id, long submitted, long renderStart, float fraction) {
+        int priorError = glfwGetError(null);
+        if (priorError != 0) AuramFlow.LOG.warn("AuramFlow: pre-existing GLFW error before swap: {}", priorError);
         glfwSwapBuffers(window);
         int failure = glfwGetError(null);
         if (failure != 0) {
@@ -78,7 +85,7 @@ final class Output {
             AuramFlow.LOG.error("AuramFlow: swap error {}", failure);
             return;
         }
-        FrameMeter.INSTANCE.swapped(System.nanoTime(), kind);
+        FrameMeter.INSTANCE.presented(System.nanoTime(), kind, id, submitted, renderStart, fraction);
     }
 
     void close() {

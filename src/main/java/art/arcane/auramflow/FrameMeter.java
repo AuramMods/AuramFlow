@@ -11,16 +11,30 @@ public final class FrameMeter {
     private final Kind[] kinds = new Kind[times.length];
     private int cursor;
     private int size;
-    private long dropped, failed, produced;
+    private long dropped, failed, produced, late;
+    private volatile String status = Boolean.getBoolean("auramflow.disable") ? "Startup off" : "No sharing";
+    private volatile int target, refresh;
     private volatile String tier = "OFF";
     private volatile long gpuNanos;
 
     public void load(String tier, long elapsed) {
         this.tier = tier;
-        if (elapsed > 0) gpuNanos = elapsed;
+        if (elapsed > 0 || tier.equals("OFF")) gpuNanos = elapsed;
     }
     public String tier() { return tier; }
     public long gpuNanos() { return gpuNanos; }
+
+    public void state(String status, int target, int refresh) {
+        this.status = status;
+        this.target = target;
+        this.refresh = refresh;
+    }
+
+    public String status() {
+        if (tier.equals("OFF")) return status;
+        if (tier.equals("REST")) return "Backoff";
+        return status + " " + target + (tier.equals("LIGHT") ? " Lite" : "");
+    }
 
     public synchronized void drop() { dropped++; }
     public synchronized long dropped() { return dropped; }
@@ -28,6 +42,14 @@ public final class FrameMeter {
     public synchronized long failed() { return failed; }
     public synchronized void produce() { produced++; }
     public synchronized long produced() { return produced; }
+    public synchronized void late() { late++; }
+
+    public synchronized void presented(long now, Kind kind, long id, long submitted, long camera, float phase) {
+        swapped(now, kind);
+        Feedback capture = Feedback.active();
+        if (capture != null) capture.add(now, kind, id, submitted, camera, phase, status, target, refresh, tier,
+                gpuNanos, produced, dropped, failed, late);
+    }
 
     public synchronized void swapped(long now, Kind kind) {
         times[cursor] = now;

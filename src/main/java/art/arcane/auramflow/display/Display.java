@@ -31,6 +31,8 @@ public final class Display {
     private double intervalNanos;
     private boolean failed;
     private boolean entityMotion;
+    private String reason;
+    private static long renderStart;
 
     private Display(long producer, Output output) {
         this.producer = producer;
@@ -126,7 +128,9 @@ public final class Display {
     }
 
     public static void begin() {
+        renderStart = System.nanoTime();
         if (active == null) return;
+        active.reason = "No world";
         active.view = null;
         active.entityMotion = false;
         active.surface = active.pipeline = 0;
@@ -204,12 +208,17 @@ public final class Display {
 
     private void sample(Minecraft game, Matrix4f projection) {
         Settings settings = Settings.current();
-        if (!settings.enabled) {
+        if (!settings.enabled || settings.nativeOnly) {
+            reason = settings.enabled ? "A/B native" : "Disabled";
             failed = false;
             return;
         }
-        if (failed || game.level == null || game.getOverlay() != null || !game.isWindowActive()
-                || glfwGetWindowAttrib(output.window, GLFW_ICONIFIED) != 0) return;
+        if (failed) { reason = "Render error"; return; }
+        if (game.level == null || game.getOverlay() != null) { reason = "Loading"; return; }
+        if (!game.isWindowActive() || glfwGetWindowAttrib(output.window, GLFW_ICONIFIED) != 0) {
+            reason = "Background";
+            return;
+        }
         long now = System.nanoTime();
         if (now >= refreshAt) {
             var monitor = game.getWindow().findBestMonitor();
@@ -217,23 +226,25 @@ public final class Display {
             refresh = mode == null ? game.getWindow().getRefreshRate() : mode.refreshRate();
             refreshAt = now + 500_000_000L;
         }
-        target = Math.min(settings.target, game.getWindow().getFramerateLimit());
-        if (refresh > 0) target = Math.min(target, refresh);
+        target = settings.effectiveTarget(game.getWindow().getFramerateLimit(), refresh, output.interval != 0);
         long delta = now - lastView;
         lastView = now;
         if (delta > 150_000_000L || delta <= 0) {
+            reason = "Warm-up";
             intervalNanos = 0;
             return;
         }
         intervalNanos = intervalNanos == 0 ? delta : intervalNanos + 0.09 * (delta - intervalNanos);
         double fps = 1.0e9 / intervalNanos;
-        if (target <= 0) return;
-        if (now < resumeAt && settings.debug == Settings.Debug.NORMAL) return;
+        if (target <= 0) { reason = "Frame cap"; return; }
+        if (now < resumeAt && settings.debug == Settings.Debug.NORMAL) { reason = "Cooling down"; return; }
         if (settings.debug == Settings.Debug.NORMAL && (target <= settings.minimum || fps < settings.minimum - (presenter == null ? 0 : 4)
                 || fps >= target * (presenter == null ? 0.94 : 1.01))) {
             if (presenter != null) resumeAt = now + 500_000_000L;
+            reason = target <= settings.minimum ? "Cap below floor" : fps < settings.minimum ? "Below floor" : "At target";
             return;
         }
+        reason = "Resize";
         var camera = game.gameRenderer.getMainCamera();
         var position = camera.getPosition();
         view = new View(now, System.identityHashCode(game.level), camera.getYRot(), camera.getXRot(),
@@ -251,7 +262,7 @@ public final class Display {
         }
         if (presenter == null) {
             presenter = new Presenter(output);
-            AuramFlow.LOG.info("AuramFlow: presenting at up to {} fps, monitor {} Hz, {}x{}", target, refresh, targetBuffer.viewWidth, targetBuffer.viewHeight);
+            AuramFlow.LOG.debug("AuramFlow: presenting at up to {} fps, monitor {} Hz, {}x{}", target, refresh, targetBuffer.viewWidth, targetBuffer.viewHeight);
         }
         writing = presenter.acquire();
         if (writing == null) {
@@ -260,6 +271,7 @@ public final class Display {
         }
         try {
             writing.begin(targetBuffer, view, Settings.current(), target, surface, pipeline, sequence + 1);
+            writing.renderStart = renderStart;
             writing.entityMotion = entityMotion;
         } catch (RuntimeException failure) {
             presenter.discard(writing);
@@ -279,9 +291,7 @@ public final class Display {
     public static void swap(long window) {
         if (active == null || window != active.output.window) {
             FrameMeter.INSTANCE.produce();
-            glfwSwapBuffers(window);
-            if (glfwGetError(null) == 0) FrameMeter.INSTANCE.swapped(System.nanoTime(), FrameMeter.Kind.REAL);
-            else FrameMeter.INSTANCE.failure();
+            Output.present(window, FrameMeter.Kind.REAL, FrameMeter.INSTANCE.produced(), System.nanoTime(), renderStart, 0);
         } else if (active.source != null) {
             active.submit(active.source);
             active.source = null;
@@ -295,6 +305,11 @@ public final class Display {
                 && target.viewWidth == width && target.viewHeight == height) {
             try {
                 writing.finish(target, sequence);
+                FrameMeter.INSTANCE.state(surface != 0 && writing.settings.depth ? switch (writing.settings.mode) {
+                    case AUTO -> "Auto";
+                    case PREDICT -> "Predict";
+                    case INTERPOLATE -> "Blend";
+                } : "Rotation", writing.fps, refresh);
                 presenter.submit(writing);
                 writing = null;
                 return;
@@ -305,6 +320,8 @@ public final class Display {
         }
         if (presenter != null && writing == null && view != null && !presenter.failed && !failed) return;
         stop();
+        FrameMeter.INSTANCE.state(failed ? "Render error" : reason, 0, refresh);
+        output.renderStart = renderStart;
         GLCapabilities game = GL.getCapabilities();
         long ready = fence();
         long done = 0;
