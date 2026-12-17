@@ -239,6 +239,18 @@ public final class Display {
         if (active != null) active.sample(Minecraft.getInstance(), projection);
     }
 
+    public static void mouseTurn(Minecraft game) {
+        if (active == null || active.presenter == null || active.view == null || game.player == null) return;
+        if (game.screen != null || game.getOverlay() != null || !game.isWindowActive() || !game.mouseHandler.isMouseGrabbed()
+                || game.getCameraEntity() != game.player || !game.options.getCameraType().isFirstPerson()
+                || game.gameRenderer.getMainCamera().isDetached() || active.view.scene() != System.identityHashCode(game.level)) return;
+        active.presenter.look = new View.Look(active.view, game.player.getYRot(), game.player.getXRot());
+    }
+
+    public static void releaseMouse() {
+        if (active != null && active.presenter != null) active.presenter.look = null;
+    }
+
     private void sample(Minecraft game, Matrix4f projection) {
         Settings settings = Settings.current();
         if (!settings.enabled || settings.nativeOnly) {

@@ -25,6 +25,8 @@ final class Presenter implements Runnable {
     private boolean sceneChanged;
     private boolean scanning;
     private Snapshot previous, current, held;
+    volatile View.Look look;
+    private View.Turn lastPreview;
     private float lastPrediction;
     private long lastReal;
     private volatile boolean stopping;
@@ -76,9 +78,9 @@ final class Presenter implements Runnable {
         FrameMeter.INSTANCE.load(tier.name(), elapsed);
     }
 
-    private void synthesize(Snapshot source, Snapshot before, float fraction, boolean worldMotion) {
+    private void synthesize(Snapshot source, Snapshot before, float fraction, boolean worldMotion, View.Turn preview) {
         output.timer.begin();
-        try { output.warp().draw(source, before, fraction, worldMotion); }
+        try { output.warp().draw(source, before, fraction, worldMotion, preview); }
         finally { output.timer.end(); }
     }
 
@@ -119,7 +121,7 @@ final class Presenter implements Runnable {
         boolean continuous = held.follows(current) && held.fps == current.fps;
         stationary = continuous && (!held.moving(current, 1) || held.view.idleSway(current.view, held.height));
         long gap = continuous ? held.view.time() - current.view.time() : 0;
-        clock.pair(gap, held.settings.mode, stationary, lastPrediction);
+        clock.pair(gap, held.settings.mode, stationary, lastPreview == null ? lastPrediction : 1);
         sceneChanged = false;
         scanning = stationary && clock.interpolate(0) < 0 && held.settings.debug == Settings.Debug.NORMAL;
         if (scanning) output.warp().scan(held, current);
@@ -149,13 +151,15 @@ final class Presenter implements Runnable {
 
     private void presentPair(long now) {
         float fraction = clock.interpolate(now - held.submitted);
-        if (fraction < 0 && pending.get() == null && held.settings.debug == Settings.Debug.NORMAL) {
+        View.Look input = look;
+        boolean turning = input != null && input.source() == held.view && held.settings.camera > 0;
+        if (!turning && fraction < 0 && pending.get() == null && held.settings.debug == Settings.Debug.NORMAL) {
             if (scanning && output.warp().scanReady()) {
                 sceneChanged = output.warp().sceneChanged();
                 scanning = false;
             }
             if (!stationary || sceneChanged || scanning) {
-                synthesize(held, current, fraction, true);
+                synthesize(held, current, fraction, true, null);
                 if (!stopping && pending.get() == null && System.nanoTime() - held.submitted < Cadence.STALL) {
                     output.renderStart = held.renderStart;
                     output.swap(kind(held.settings, !stationary || sceneChanged), held.id, held.submitted, fraction);
@@ -169,8 +173,9 @@ final class Presenter implements Runnable {
         current = held;
         held = null;
         lastPrediction = 0;
+        lastPreview = null;
         lastReal = now;
-        if (current.settings.debug != Settings.Debug.NORMAL) output.warp().draw(current, current.follows(previous) ? previous : current, 0, false);
+        if (current.settings.debug != Settings.Debug.NORMAL) output.warp().draw(current, current.follows(previous) ? previous : current, 0, false, null);
         else output.real(current.composite, current.width, current.height, current.width, current.height);
         output.renderStart = current.renderStart;
         output.swap(FrameMeter.Kind.REAL, current.id, current.submitted, 0);
@@ -181,15 +186,21 @@ final class Presenter implements Runnable {
 
     private void predict(long now) {
         float fraction = clock.predict(now - lastReal);
-        boolean worldMotion = !stationary && current.moving(previous, fraction - lastPrediction);
+        View.Look input = look;
+        var settings = current.settings;
+        View.Turn preview = input == null || settings.debug != Settings.Debug.NORMAL ? null
+                : input.preview(current.view, fraction, current.height, settings.maxMotion, settings.camera);
+        boolean worldMotion = preview != null ? !preview.equals(lastPreview)
+                : !stationary && current.moving(previous, fraction - lastPrediction);
         if (pending.get() != null) return;
-        synthesize(current, previous == null ? current : previous, fraction, worldMotion);
+        synthesize(current, previous == null ? current : previous, fraction, worldMotion, preview);
         if (pending.get() != null || stopping) return;
         if (System.nanoTime() - current.submitted >= Cadence.STALL) {
             FrameMeter.INSTANCE.late();
             return;
         }
         output.swap(kind(current.settings, worldMotion), current.id, current.submitted, fraction);
+        lastPreview = preview;
         if (worldMotion) lastPrediction = fraction;
         clock.presented(now, System.nanoTime());
     }

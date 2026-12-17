@@ -4,10 +4,12 @@ import me.jellysquid.mods.sodium.client.gui.SodiumOptionsGUI;
 import me.jellysquid.mods.sodium.client.gui.options.Option;
 import me.jellysquid.mods.sodium.client.gui.options.OptionPage;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.MouseHandler;
 import net.minecraft.network.chat.Component;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.util.ObfuscationReflectionHelper;
 import org.embeddedt.embeddium.api.OptionGUIConstructionEvent;
 import org.embeddedt.embeddium.gui.EmbeddiumVideoOptionsScreen;
 
@@ -96,6 +98,29 @@ public final class Replay {
         }
     }
 
+    private void flick(Minecraft game, double pixels) {
+        MouseHandler mouse = game.mouseHandler;
+        boolean grabbed = mouse.isMouseGrabbed();
+        float initial = game.player.getYRot();
+        Recorder.arm("anyflick", game.getWindow().getWidth(), game.getWindow().getHeight());
+        try {
+            ObfuscationReflectionHelper.setPrivateValue(MouseHandler.class, mouse, true, "f_91520_");
+            ObfuscationReflectionHelper.setPrivateValue(MouseHandler.class, mouse, pixels, "f_91516_");
+            long start = System.nanoTime();
+            mouse.turnPlayer();
+            System.out.println("FLOW_FLICK start=" + start + " yaw=" + initial + " to=" + game.player.getYRot());
+            long resume = start + 85_000_000L;
+            long now = System.nanoTime();
+            while (now < resume && !Thread.currentThread().isInterrupted()) {
+                LockSupport.parkNanos(resume - now);
+                now = System.nanoTime();
+            }
+            System.out.println("FLOW_FLICK resume=" + System.nanoTime());
+        } finally {
+            ObfuscationReflectionHelper.setPrivateValue(MouseHandler.class, mouse, grabbed, "f_91520_");
+        }
+    }
+
     private void tick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END || System.nanoTime() < next) return;
         next = System.nanoTime() + 100_000_000L;
@@ -115,6 +140,13 @@ public final class Replay {
                 deadline = 0;
                 game.player.setYRot(Float.parseFloat(arguments[3]));
                 game.player.yRotO = game.player.getYRot();
+            } else if (command.startsWith("fov ")) {
+                game.options.fov().set(Integer.parseInt(command.substring(4)));
+                System.out.println("FLOW_FOV " + game.options.fov().get());
+            } else if (command.startsWith("flick ")) {
+                flick(game, Double.parseDouble(command.substring(6)));
+            } else if (command.startsWith("freeze ")) {
+                Recorder.freeze(Boolean.parseBoolean(command.substring(7)));
             } else if (command.startsWith("cow ")) {
                 movingCow = Boolean.parseBoolean(command.substring(4));
             } else if (command.startsWith("tooltip ")) {

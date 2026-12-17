@@ -152,6 +152,39 @@ class CadenceTest {
         assertFalse(new View(2, 1, -7.5f, 12, -8, 12, 3.5, 125, -22.5, projection).idleSway(prior, 1200));
     }
 
+    @Test void widePlayerTurnsKeepMotionButCameraCutsBreakHistory() {
+        var projection = new Matrix4f().perspective((float)Math.toRadians(110), 16f / 9f, .05f, 512);
+        var before = new View(1, 1, 350, 0, 350, 0, 0, 0, 0, projection);
+        var flick = new View(50_000_001, 1, 40, 35, 40, 35, 0, 0, 0, projection);
+        assertTrue(flick.continuous(before));
+        assertFalse(new View(50_000_001, 1, 40, 35, 350, 0, 0, 0, 0, projection).continuous(before));
+        assertFalse(new View(50_000_001, 1, 40, 35, 40, 35, 4, 0, 0, projection).continuous(before));
+        assertFalse(new View(50_000_001, 1, 40, 35, 40, 35, 0, 0, 0, new Matrix4f()).continuous(before));
+        var blend = flick.fastTurn(before, -.5f, 1080, 96, 100);
+        var first = flick.fastTurn(before, .25f, 1080, 96, 100);
+        var third = flick.fastTurn(before, .75f, 1080, 96, 100);
+        assertTrue(blend.yaw() < 0 && blend.pitch() < 0);
+        assertTrue(first.yaw() > 0 && first.pitch() > 0);
+        assertEquals(3 * first.yaw(), third.yaw(), .0001);
+        assertTrue(Math.hypot(third.yaw(), third.pitch()) < 15);
+    }
+
+    @Test void lateMouseAimOnlyMovesItsOwnSnapshotAndRespectsClamps() {
+        var projection = new Matrix4f().perspective(1.2f, 1.6f, .05f, 512);
+        var frame = new View(1, 1, 359, 89, 359, 89, 0, 0, 0, projection);
+        var next = new View(50_000_001, 1, 1, 90, 1, 90, 0, 0, 0, projection);
+        var input = new View.Look(frame, 1, 90);
+        assertNull(input.preview(next, .5f, 1080, 96, 100));
+        assertNull(input.preview(frame, .5f, 1080, 96, 0));
+        var preview = input.preview(frame, .2f, 1080, 96, 100);
+        assertTrue(preview.yaw() > 0 && preview.yaw() < 2);
+        assertEquals(new View.Turn(2, 1), input.preview(frame, 1.2f, 1080, 96, 100));
+        assertEquals(1, input.preview(frame, 1, 1080, 96, 125).pitch());
+        assertTrue(input.preview(frame, 1, 1080, 4, 100).yaw() < preview.yaw());
+        assertTrue(new View.Look(frame, 330, 89).preview(frame, .2f, 1080, 96, 100).yaw() < 0);
+        assertNull(next.fastTurn(frame, .5f, 1080, 96, 100));
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {15, 20, 25, 27, 30, 45, 50, 60, 80, 90, 120, 144, 240})
     void tracksSlotsWithFreshRealPriority(int rate) {

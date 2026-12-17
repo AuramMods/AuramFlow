@@ -5,6 +5,7 @@ import org.lwjgl.system.MemoryUtil;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -24,6 +25,30 @@ public final class Recorder {
     private static String sequence;
     private static int width, height;
     private static final StringBuilder cameras = new StringBuilder();
+    private static boolean frozen;
+    private static ByteBuffer still;
+
+    public static void freeze(boolean enabled) {
+        frozen = enabled;
+        still = null;
+    }
+
+    public static void fixColor(int texture, int columns, int rows) {
+        if (!frozen) return;
+        int binding = glGetInteger(GL_TEXTURE_BINDING_2D);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        try {
+            int bytes = columns * rows * 4;
+            if (still == null || still.capacity() != bytes) {
+                still = ByteBuffer.allocateDirect(bytes);
+                glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, still);
+            } else {
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, columns, rows, GL_RGBA, GL_UNSIGNED_BYTE, still);
+            }
+        } finally {
+            glBindTexture(GL_TEXTURE_2D, binding);
+        }
+    }
 
     public static void camera(float playerYaw, float playerPitch, float yaw, float pitch, net.minecraft.world.phys.Vec3 eye) {
         cameras.append(FrameMeter.INSTANCE.produced() + 1).append(',').append(System.nanoTime()).append(',')

@@ -105,9 +105,10 @@ final class Warp implements AutoCloseable {
         glBindTexture(GL_TEXTURE_2D, before.surface != 0 ? before.surface : before.world);
     }
 
-    private void layer(Snapshot source, Snapshot before, float fraction) {
+    private void layer(Snapshot source, Snapshot before, float fraction, View.Turn turn) {
         Layer layer = source.layer;
-        boolean moving = source.animating(before) && fraction != 0;
+        boolean rotate = turn != null && layer.pose != null && layer.pose.type() == Layer.Type.MAP;
+        boolean moving = rotate || source.animating(before) && fraction != 0;
         glActiveTexture(GL_TEXTURE6);
         glBindTexture(GL_TEXTURE_2D, moving ? layer.under : source.world);
         glActiveTexture(GL_TEXTURE7);
@@ -117,10 +118,10 @@ final class Warp implements AutoCloseable {
             return;
         }
         var current = layer.pose;
-        var prior = before.layer.pose;
+        var prior = rotate ? current : before.layer.pose;
         var options = source.settings;
         float amount = options.guiStrength * fraction / 100f;
-        float angle = View.delta(prior.rotation(), current.rotation()) * fraction * options.mapStrength / 100f;
+        float angle = (rotate ? -turn.yaw() : View.delta(prior.rotation(), current.rotation()) * fraction) * options.mapStrength / 100f;
         float radians = (float)Math.toRadians(Math.max(-options.mapClamp, Math.min(options.mapClamp, angle)));
         float scale = Math.max(.001f, current.scale() + amount * (current.scale() - prior.scale()));
         float opacity = current.opacity() + (current.opacity() - prior.opacity()) * amount;
@@ -133,23 +134,26 @@ final class Warp implements AutoCloseable {
                 book ? current.opacity() : (float)Math.cos(radians), (float)Math.sin(radians));
     }
 
-    void draw(Snapshot source, Snapshot before, float fraction, boolean worldMotion) {
+    void draw(Snapshot source, Snapshot before, float fraction, boolean worldMotion, View.Turn preview) {
         var options = source.settings;
-        float advance = worldMotion ? fraction * options.camera / 100f : 0;
-        var reprojection = source.view.sourceFromTarget(before.view, advance);
         boolean stationary = worldMotion && fraction < 0 && source.id == sceneId;
-        if (!stationary && (worldMotion || options.debug == art.arcane.auramflow.Settings.Debug.OBJECTS)) prepare(source, before);
+        View.Turn turn = preview;
+        if (turn == null && worldMotion && !stationary)
+            turn = source.view.fastTurn(before.view, fraction, source.height, options.maxMotion, options.camera);
+        float advance = worldMotion && turn == null ? fraction * options.camera / 100f : 0;
+        var reprojection = turn == null ? source.view.sourceFromTarget(before.view, advance) : source.view.sourceFromTarget(turn);
+        if (turn == null && !stationary && (worldMotion || options.debug == art.arcane.auramflow.Settings.Debug.OBJECTS)) prepare(source, before);
         bind(source, before);
         glViewport(0, 0, source.width, source.height);
         glUseProgram(program);
-        layer(source, before, fraction);
-        boolean refine = !light && fieldId == source.id;
+        layer(source, before, fraction, turn);
+        boolean refine = turn == null && !light && fieldId == source.id;
         glActiveTexture(GL_TEXTURE5);
         glBindTexture(GL_TEXTURE_2D, refine || stationary ? refinement.texture : source.world);
         glUniform3f(movement, refine || stationary ? options.objectStrength / 100f : 0f, worldMotion ? fraction : 0,
-                stationary ? 1 : !worldMotion || light || !options.objects && options.repair == 0 && options.history == 0 ? -1 : 0);
+                stationary ? 1 : turn != null || !worldMotion || light || !options.objects && options.repair == 0 && options.history == 0 ? -1 : 0);
         glUniform4f(timing, advance, options.maxMotion, options.depthTolerance / 100f, light ? 0 : options.edge);
-        glUniform4i(policy, source.surface == 0 ? 0 : options.depth ? 2 : 1, options.debug.ordinal(), options.hands ? 1 : 0, options.portals ? 1 : 0);
+        glUniform4i(policy, source.surface == 0 ? 0 : options.depth && turn == null ? 2 : 1, options.debug.ordinal(), options.hands ? 1 : 0, options.portals ? 1 : 0);
         glUniform4f(protection, options.reactive ? 1 : 0, options.distant ? 1 : 0, options.transparency / 100f, options.particles / 100f);
         glUniform2f(weights, light ? 0 : options.repair / 100f, options.history / 100f);
         try (var stack = MemoryStack.stackPush()) {
