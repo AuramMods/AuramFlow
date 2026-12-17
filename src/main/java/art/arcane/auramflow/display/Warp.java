@@ -15,11 +15,13 @@ final class Warp implements AutoCloseable {
     private final int movement;
     private final int region, pose, animation;
     private Refinement refinement;
+    private HandMotion hands;
     private long fieldId = -1, sceneId = -1;
     private boolean light;
 
     Warp() {
-        program = link("warp.frag");
+        program = link("warp.vert", "warp.frag");
+        glUniform1i(glGetUniformLocation(program, "columns"), 8);
         glUniform1i(glGetUniformLocation(program, "flow"), 5);
         glUniform1i(glGetUniformLocation(program, "under"), 6);
         glUniform1i(glGetUniformLocation(program, "over"), 7);
@@ -36,9 +38,13 @@ final class Warp implements AutoCloseable {
     }
 
     static int link(String fragment) {
+        return link("screen.vert", fragment);
+    }
+
+    private static int link(String vertex, String fragment) {
         int program = glCreateProgram();
         try {
-            attach(program, "screen.vert", GL_VERTEX_SHADER);
+            attach(program, vertex, GL_VERTEX_SHADER);
             attach(program, fragment, GL_FRAGMENT_SHADER);
             glLinkProgram(program);
             if (glGetProgrami(program, GL_LINK_STATUS) == GL_FALSE) throw new IllegalStateException(glGetProgramInfoLog(program));
@@ -77,14 +83,14 @@ final class Warp implements AutoCloseable {
                 || !source.follows(before) || source.settings.objectStrength == 0) return;
         if (refinement == null) refinement = new Refinement();
         bind(source, before);
-        refinement.search(source, false, false);
+        refinement.search(source, false, false, false);
         fieldId = source.id;
     }
 
     void scan(Snapshot source, Snapshot before) {
         if (refinement == null) refinement = new Refinement();
         bind(source, before);
-        refinement.search(source, true, light);
+        refinement.search(source, true, light, source.handGroups(before) != 0);
         sceneId = source.id;
     }
 
@@ -144,6 +150,12 @@ final class Warp implements AutoCloseable {
         var reprojection = turn == null ? source.view.sourceFromTarget(before.view, advance) : source.view.sourceFromTarget(turn);
         if (turn == null && !stationary && (worldMotion || options.debug == art.arcane.auramflow.Settings.Debug.OBJECTS)) prepare(source, before);
         bind(source, before);
+        int groups = worldMotion ? source.handGroups(before) : 0;
+        glActiveTexture(GL_TEXTURE8);
+        if (groups != 0) {
+            if (hands == null) hands = new HandMotion();
+            hands.bind(source.id);
+        } else glBindTexture(GL_TEXTURE_2D, source.world);
         glViewport(0, 0, source.width, source.height);
         glUseProgram(program);
         layer(source, before, fraction, turn);
@@ -153,7 +165,8 @@ final class Warp implements AutoCloseable {
         glUniform3f(movement, refine || stationary ? options.objectStrength / 100f : 0f, worldMotion ? fraction : 0,
                 stationary ? 1 : turn != null || !worldMotion || light || !options.objects && options.repair == 0 && options.history == 0 ? -1 : 0);
         glUniform4f(timing, advance, options.maxMotion, options.depthTolerance / 100f, light ? 0 : options.edge);
-        glUniform4i(policy, source.surface == 0 ? 0 : options.depth && turn == null ? 2 : 1, options.debug.ordinal(), options.hands ? 1 : 0, options.portals ? 1 : 0);
+        glUniform4i(policy, source.surface == 0 ? 0 : options.depth && turn == null ? 2 : 1, options.debug.ordinal(), groups,
+                options.portals && source.follows(before) && before.surface != 0 ? 1 : 0);
         glUniform4f(protection, options.reactive ? 1 : 0, options.distant ? 1 : 0, options.transparency / 100f, options.particles / 100f);
         glUniform2f(weights, light ? 0 : options.repair / 100f, options.history / 100f);
         try (var stack = MemoryStack.stackPush()) {
@@ -163,6 +176,7 @@ final class Warp implements AutoCloseable {
     }
 
     @Override public void close() {
+        if (hands != null) hands.close();
         if (refinement != null) refinement.close();
         glUseProgram(0);
         glDeleteVertexArrays(array);

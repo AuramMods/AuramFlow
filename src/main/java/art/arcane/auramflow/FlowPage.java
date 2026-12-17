@@ -166,11 +166,11 @@ final class FlowPage implements OptionStorage<Settings> {
                                 config -> config.transparency, (config, value) -> config.transparency = value, scene),
                         slider("particles", "Particle protection", "Favor rotation over depth for particles. Raise if sparks streak during strafing.", 0, 100, "%",
                                 config -> config.particles, (config, value) -> config.particles = value, scene),
-                        toggle("hands", "Hold hands and items", "Keep the latest first-person pixels fixed. Turn off to allow camera rotation on them.",
+                        toggle("hands", "Hand motion", "Smooth first-person swings and held items separately from the camera. Turn off to keep the latest real pose.",
                                 config -> config.hands, (config, value) -> config.hands = value, on),
                         toggle("distant", "Voxy depth", "Use distant terrain depth for translation. Turn off if the terrain seam swims.",
                                 config -> config.distant, (config, value) -> config.distant = value, scene),
-                        toggle("portals", "Hold portals", "Keep marked portal pixels fixed instead of rotating the view inside them.",
+                        toggle("portals", "Portal motion", "Follow the view through linked Optics portals. New or changing links keep real pixels. Turn off to hold all portal views.",
                                 config -> config.portals, (config, value) -> config.portals = value, on)));
 
         var minimap = toggle("minimap", "Rotate minimap", "Rotate the FTB map between renders. Fixed labels and the FPS row stay sharp. North-locked maps do not spin.",

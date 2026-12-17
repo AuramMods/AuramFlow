@@ -7,6 +7,7 @@ final class Refinement implements AutoCloseable {
     private final int consensus = Warp.link("consensus.frag");
     private final int scene = Warp.link("scene.frag");
     private final int scenePolicy = glGetUniformLocation(scene, "policy");
+    private final int surfaces = glGetUniformLocation(scene, "surfaces");
     private final int search = glGetUniformLocation(program, "search");
     private final int parameters = glGetUniformLocation(program, "parameters");
     private final int target = glGenFramebuffers();
@@ -15,7 +16,7 @@ final class Refinement implements AutoCloseable {
     final int texture = glGenTextures();
     private int width, height;
 
-    void search(Snapshot source, boolean stationary, boolean light) {
+    void search(Snapshot source, boolean stationary, boolean light, boolean hands) {
         var options = source.settings;
         boolean match = !light && options.objects && options.depth && source.surface != 0 && options.objectStrength > 0;
         int spacing = match ? options.spacing : 8;
@@ -37,6 +38,7 @@ final class Refinement implements AutoCloseable {
             glClear(GL_COLOR_BUFFER_BIT);
             if (stationary) {
                 glUseProgram(scene);
+                glUniform2i(surfaces, hands ? 1 : 0, options.portals ? 1 : 0);
                 glUniform4i(scenePolicy, source.surface != 0 ? 1 : 0, options.reactive ? 1 : 0,
                         match ? options.passes : 0, options.radius);
                 glBeginQuery(GL_SAMPLES_PASSED, matches);

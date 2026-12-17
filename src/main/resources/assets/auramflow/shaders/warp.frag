@@ -1,5 +1,9 @@
 #version 150 core
 in vec2 uv;
+in vec4 leftHand;
+in vec4 rightHand;
+flat in vec2 tracked;
+flat in vec4 handBounds;
 out vec4 color;
 uniform sampler2D world;
 uniform sampler2D composite;
@@ -25,7 +29,7 @@ const vec3 classes[10] = vec3[10](vec3(0),vec3(.28,.5,.25),vec3(.2,.5,.95),vec3(
 bool inside(vec2 point) { return all(lessThan(abs(point - 0.5), vec2(0.5))); }
 float peak(vec3 value) { return max(max(value.r, value.g), value.b); }
 bool locked(float kind) {
-    return kind == 0.0 || (kind == 8.0 && policy.z != 0) || (kind == 9.0 && policy.w != 0);
+    return kind == 0.0 || kind >= 8.0;
 }
 bool protectedEdge(vec2 point) {
     return locked(textureOffset(surface, point, ivec2(-2,-2)).w)
@@ -77,6 +81,77 @@ bool holdScene(float kind) {
     return locked(kind) || (kind == 5.0 && protection.x > 0.0);
 }
 
+vec3 composeHand(vec2 size, vec3 hand, vec3 original, vec3 finalPixel) {
+    if (peak(abs(finalPixel - original)) > .001) {
+        float shade = dot(original,finalPixel) / max(.0001,dot(original,original));
+        if (shade > .03 && shade < .995 && peak(abs(original * shade - finalPixel)) < .005) {
+            vec3 nearby = textureOffset(world,uv,ivec2(3,0)).rgb;
+            vec3 covered = textureOffset(composite,uv,ivec2(3,0)).rgb;
+            if (peak(abs(nearby * shade - covered)) < .012) return hand * shade;
+        }
+    }
+    return compose(size,hand,original,finalPixel);
+}
+
+bool handEdge(sampler2D mask, vec2 point) {
+    return textureOffset(mask,point,ivec2(-2,-2)).w == 8.0 || textureOffset(mask,point,ivec2(2,-2)).w == 8.0
+        || textureOffset(mask,point,ivec2(-2,2)).w == 8.0 || textureOffset(mask,point,ivec2(2,2)).w == 8.0;
+}
+
+bool handSample(vec4 base, vec2 rotation, vec2 size, out vec3 result) {
+    bool left = uv.x < .5;
+    if ((left ? tracked.x : tracked.y) == 0.0) return false;
+    vec4 points = left ? leftHand : rightHand;
+    bool older = movement.y < -.5;
+    vec2 point = older ? points.zw : points.xy;
+    if (policy.z == 2 && (point.x < .5) != left) return false;
+    if (point.x > 0.0 && point.x < 1.0 && point.y < 1.0 && point.y > -.15) {
+        float kind = older ? texture(priorSurface,point).w : texture(surface,point).w;
+        if (kind == 8.0) {
+            result = older ? texture(history,point).rgb : texture(world,point).rgb;
+            return true;
+        }
+    }
+    if (base.w != 8.0 && (locked(base.w) || any(lessThan(uv,handBounds.xy)) || any(greaterThan(uv,handBounds.zw))
+            || length((points.xy - uv) * size) < 1.0 || !handEdge(surface,uv))) return false;
+    vec2 prior = uv;
+    if (movement.z <= 0.0 && timing.x != 0.0 && abs(movement.y) >= .01)
+        prior += rotation * (1.0 + movement.y) / movement.y;
+    if (inside(prior) && !locked(texture(priorSurface,prior).w) && !handEdge(priorSurface,prior)) {
+        result = texture(history,prior).rgb;
+        return true;
+    }
+    vec2 stepUV = normalize((points.xy - uv) * size + vec2(.0001)) / size;
+    for (int reach = 4; reach <= 256; reach *= 2) {
+        vec2 probe = uv + stepUV * float(reach);
+        if (inside(probe) && !locked(texture(surface,probe).w) && !handEdge(surface,probe)) {
+            result = texture(world,probe).rgb;
+            return true;
+        }
+    }
+    return false;
+}
+
+vec3 portalSample(vec4 base, vec4 seed, vec2 rotation, vec2 size, vec3 original) {
+    if (policy.w == 0 || (base.w == 9.0 && base.z == 0.0) || (seed.w == 9.0 && seed.z == 0.0)) return original;
+    if (movement.z > 0.0) {
+        vec4 prior = texture(priorSurface,uv);
+        if (prior.w != 9.0 || prior.z != base.z) return original;
+        return mix(original,texture(history,uv).rgb,-movement.y);
+    }
+    vec2 shift = rotation;
+    if (policy.x == 2 && seed.w == 9.0) {
+        shift = seed.xy * timing.x;
+        shift *= min(1.0, timing.y / max(.0001,length(shift * size)));
+    }
+    vec2 point = uv + shift;
+    vec4 field = texture(surface,point);
+    if (!inside(point) || field.w == 0.0 || field.w == 8.0) return original;
+    if (field.w == 9.0 && (field.z == 0.0 || (base.w == 9.0 && field.z != base.z)
+            || (seed.w == 9.0 && field.z != seed.z))) return original;
+    return texture(world,point).rgb;
+}
+
 vec3 sceneSample(vec3 original, vec4 base) {
     if (policy.x > 0 && (holdScene(base.w) || holdScene(texture(priorSurface,uv).w))) return original;
     float phase = 1.0 + movement.y;
@@ -103,6 +178,18 @@ void main() {
     vec3 original = texture(world, uv).rgb;
     vec3 finalPixel = texture(composite, uv).rgb;
     vec4 base = policy.x > 0 ? texture(surface, uv) : vec4(0,0,1,1);
+    if (policy.y == 0 && policy.x > 0) {
+        vec3 hand;
+        if (policy.z != 0 && handSample(base,rotation,size,hand)) {
+            color = vec4(composeHand(size,hand,original,finalPixel),1.0);
+            return;
+        }
+        vec4 candidate = movement.z > 0.0 ? base : texture(surface,uv + rotation);
+        if (base.w == 9.0 || (candidate.w == 9.0 && !locked(base.w))) {
+            color = vec4(compose(size,portalSample(base,candidate,rotation,size,original),original,finalPixel),1.0);
+            return;
+        }
+    }
     if (movement.z > 0.0) {
         color = vec4(compose(size,sceneSample(original,base),original,finalPixel),1.0);
         return;
@@ -167,7 +254,7 @@ void main() {
         }
     }
     vec3 result = texture(world, sampleUV).rgb;
-    if (!inside(sampleUV) || (policy.x > 0 && confidence > 0.0 && (policy.z != 0 || policy.w != 0)
+    if (!inside(sampleUV) || (policy.x > 0 && confidence > 0.0
             && (protectedEdge(sampleUV) || protectedEdge(uv)))) confidence = 0.0;
     if (timing.x < 0.0 && policy.x == 2 && field.w < 8.0) {
         vec2 prior = sampleUV + field.xy + residual;

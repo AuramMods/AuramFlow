@@ -56,7 +56,7 @@ final class Output {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
         glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-        for (int unit = 0; unit < 8; unit++) {
+        for (int unit = 0; unit < 9; unit++) {
             glActiveTexture(GL_TEXTURE0 + unit);
             glBindTexture(GL_TEXTURE_2D, 0);
         }

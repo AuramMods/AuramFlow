@@ -13,6 +13,8 @@ final class Snapshot {
     int fps;
     Settings settings;
     View view;
+    record Hands(int main, int off) {}
+    Hands hands;
     final Layer map = new Layer(), transition = new Layer();
     Layer layer = map;
 
@@ -23,6 +25,12 @@ final class Snapshot {
     boolean follows(Snapshot before) {
         return before != null && id == before.id + 1 && before.width == width && before.height == height
                 && pipeline == before.pipeline && settings == before.settings && view.continuous(before.view);
+    }
+
+    int handGroups(Snapshot before) {
+        if (!settings.hands || hands == null || surface == 0 || !follows(before)
+                || before.surface == 0 || !hands.equals(before.hands)) return 0;
+        return hands.off() == 0 ? 1 : 2;
     }
 
     boolean moving(Snapshot before, float change) {

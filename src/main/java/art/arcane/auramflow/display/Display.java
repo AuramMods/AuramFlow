@@ -6,6 +6,7 @@ import art.arcane.auramflow.Settings;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.world.item.Item;
 import org.joml.Matrix4f;
 import org.lwjgl.glfw.GLFWErrorCallback;
 import org.lwjgl.opengl.GL;
@@ -302,6 +303,11 @@ public final class Display {
         }
         try {
             writing.begin(targetBuffer, view, Settings.current(), target, surface, pipeline, sequence + 1);
+            var game = Minecraft.getInstance();
+            var player = game.player;
+            writing.hands = surface != 0 && writing.settings.hands && player != null && game.getCameraEntity() == player
+                    && game.options.getCameraType().isFirstPerson() && !game.options.hideGui
+                    ? new Snapshot.Hands(Item.getId(player.getMainHandItem().getItem()), Item.getId(player.getOffhandItem().getItem())) : null;
             writing.renderStart = renderStart;
         } catch (RuntimeException failure) {
             presenter.discard(writing);

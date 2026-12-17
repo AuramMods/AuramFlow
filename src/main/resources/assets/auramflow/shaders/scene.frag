@@ -7,6 +7,7 @@ uniform sampler2D history;
 uniform sampler2D surface;
 uniform sampler2D priorSurface;
 uniform ivec4 policy;
+uniform ivec2 surfaces;
 
 const vec2 directions[8] = vec2[8](vec2(0,1),vec2(0,-1),vec2(1,0),vec2(-1,0),
     vec2(.707,.707),vec2(-.707,.707),vec2(.707,-.707),vec2(-.707,-.707));
@@ -29,9 +30,17 @@ void main() {
     vec3 delta = abs(current - texture(history,point).rgb);
     if (max(max(delta.r,delta.g),delta.b) < .04) discard;
     if (any(greaterThan(abs(current - textureLod(composite,point,0.0).rgb),vec3(.001)))) discard;
-    if (policy.x != 0 && (protectedPixel(textureLod(surface,point,0.0).w)
-            || protectedPixel(textureLod(priorSurface,point,0.0).w))) discard;
     motion = vec4(0,0,0,1);
+    if (policy.x != 0) {
+        vec4 field = textureLod(surface,point,0.0);
+        vec4 past = textureLod(priorSurface,point,0.0);
+        if (field.w == 8.0 || past.w == 8.0) {
+            if (surfaces.x == 0 || field.w == past.w) discard;
+            return;
+        }
+        if (field.w == 9.0 && surfaces.y != 0 && field.z > 0.0 && past.w == 9.0 && past.z == field.z) return;
+        if (protectedPixel(field.w) || protectedPixel(past.w)) discard;
+    }
     if (policy.z == 0) return;
     vec2 pixel = 1.0 / size;
     vec3 patchColor = signature(world,point,2.0*pixel);
