@@ -11,6 +11,10 @@ final class Cadence {
     long period() { return period; }
     int streak() { return streak; }
 
+    static boolean nativeEnough(double rate, int target, boolean assisting) {
+        return rate >= target * (assisting ? .985 : .94);
+    }
+
     void pair(long duration) {
         surplus = duration > 0 && duration < 5 * period ? Math.min(2 * period, Math.max(0, surplus + duration - period)) : 0;
     }

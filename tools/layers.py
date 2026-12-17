@@ -28,7 +28,10 @@ def fit(base, image, radius):
 
     coarse = min(np.arange(-12, 12.1, .5), key=error)
     best = min(np.arange(coarse - .45, coarse + .46, .05), key=error)
-    return round(float(best), 2), round(float(error(best)), 3), round(float(error(0)), 3)
+    row, col = rows[inside], cols[inside]
+    reference = image[inside]
+    best = min(np.arange(best - .075, best + .076, .005), key=error)
+    return round(float(best), 3), round(float(error(best)), 3), round(float(error(0)), 3)
 
 
 def main():

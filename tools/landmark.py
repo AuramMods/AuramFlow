@@ -14,12 +14,24 @@ def edge(path):
         for row in range(image.height // 5, image.height * 3 // 8, 3):
             for column in range(image.width):
                 red, green, blue = image.getpixel((column, row))[:3]
-                if red > 1.7 * green and red > 1.4 * blue and red > 40:
+                vivid = red > 1.7 * green and red > 1.4 * blue
+                hazy = red > green + 9 and blue > green + 4 and red >= blue - 4
+                if red > 40 and (vivid or hazy):
                     positions.append(column)
                     break
-    if not positions:
-        raise ValueError(f"No red marker in {path}")
-    return statistics.median(positions)
+        if not positions:
+            raise ValueError(f"No red marker in {path}")
+        leading = statistics.median(positions)
+        left = max(0, round(leading) - 5)
+        right = min(image.width, round(leading) + 6)
+        centers = []
+        for row in range(image.height // 5, image.height * 3 // 8, 3):
+            colors = [image.getpixel((column, row))[:3] for column in range(left, right)]
+            chroma = [red - (green + blue) / 2 for red, green, blue in colors]
+            rise = [max(0, after - before) for before, after in zip(chroma, chroma[1:])]
+            if sum(rise) > 9:
+                centers.append(sum((left + offset + 0.5) * weight for offset, weight in enumerate(rise)) / sum(rise))
+        return leading, statistics.median(centers) if centers else None
 
 
 def main():
@@ -36,11 +48,14 @@ def main():
     if len(images) < 3 or len(matches) != 1:
         raise ValueError('Expected a unique contiguous run of swaps')
     start = matches[0]
-    positions = [edge(path) for path in images]
-    for offset, position in enumerate(positions):
+    samples = [edge(path) for path in images]
+    for offset, (leading, center) in enumerate(samples):
         row = trace[start + offset]
         elapsed = (int(row[0]) - int(trace[start][0])) / 1e6
-        print(f'{row[2]} {row[1]:10s} at {elapsed:5.2f} ms: {position} px, phase {row[4]}')
+        detail = f', gradient center {center:.2f}' if center is not None else ''
+        print(f'{row[2]} {row[1]:10s} at {elapsed:5.2f} ms: {leading} px{detail}, phase {row[4]}')
+    leading, centers = zip(*samples)
+    positions = leading if None in centers else centers
     real = [index for index, (_, kind) in enumerate(keys) if kind == 'REAL']
     intervals = [(left, right) for left, right in zip(real, real[1:]) if right > left + 1]
     if not intervals or not all(positions[index] > positions[index + 1]

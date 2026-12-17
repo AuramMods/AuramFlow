@@ -26,6 +26,7 @@ public final class Display {
     private Snapshot writing;
     private View view;
     private long sequence, lastView, refreshAt, resumeAt;
+    private long backlogUntil;
     private int refresh, target;
     private int surface, pipeline;
     private double intervalNanos;
@@ -237,9 +238,13 @@ public final class Display {
         intervalNanos = intervalNanos == 0 ? delta : intervalNanos + 0.09 * (delta - intervalNanos);
         double fps = 1.0e9 / intervalNanos;
         if (target <= 0) { reason = "Frame cap"; return; }
+        if (settings.adaptive && settings.debug == Settings.Debug.NORMAL) {
+            if (presenter != null && presenter.backlogged) backlogUntil = now + settings.recovery * 1_000_000L;
+            if (now < backlogUntil) { reason = "Swap backlog"; return; }
+        }
         if (now < resumeAt && settings.debug == Settings.Debug.NORMAL) { reason = "Cooling down"; return; }
         if (settings.debug == Settings.Debug.NORMAL && (target <= settings.minimum || fps < settings.minimum - (presenter == null ? 0 : 4)
-                || fps >= target * (presenter == null ? 0.94 : 1.01))) {
+                || Cadence.nativeEnough(fps, target, presenter != null))) {
             if (presenter != null) resumeAt = now + 500_000_000L;
             reason = target <= settings.minimum ? "Cap below floor" : fps < settings.minimum ? "Below floor" : "At target";
             return;

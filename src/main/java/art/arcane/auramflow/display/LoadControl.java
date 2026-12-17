@@ -2,13 +2,19 @@ package art.arcane.auramflow.display;
 
 final class LoadControl {
     enum Tier { FULL, LIGHT, REST }
-    private int pressure;
+    private int pressure, backlog;
     private long resume, probe;
     private long lastDrop;
 
     Tier tier(long now) {
         if (now < resume) return Tier.REST;
         return now < probe || pressure >= 4 ? Tier.LIGHT : Tier.FULL;
+    }
+
+    boolean overloaded(long swapAge, long period, long queueBudget) {
+        long limit = Math.max(2 * period, queueBudget + period / 2);
+        backlog = swapAge > limit ? backlog + 3 : Math.max(0, backlog - 1);
+        return backlog >= 9;
     }
 
     void observe(long now, boolean late, long drops, long cooldown) {

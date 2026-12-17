@@ -27,6 +27,12 @@ float peak(vec3 value) { return max(max(value.r, value.g), value.b); }
 bool locked(float kind) {
     return kind == 0.0 || (kind == 8.0 && policy.z != 0) || (kind == 9.0 && policy.w != 0);
 }
+bool protectedEdge(vec2 point) {
+    return locked(textureOffset(surface, point, ivec2(-2,-2)).w)
+        || locked(textureOffset(surface, point, ivec2( 2,-2)).w)
+        || locked(textureOffset(surface, point, ivec2(-2, 2)).w)
+        || locked(textureOffset(surface, point, ivec2( 2, 2)).w);
+}
 vec2 displacement(vec4 field, vec2 rotation, vec2 size) {
     if (policy.x != 2 || field.w == 2.0 || (field.w == 3.0 && protection.y == 0.0) || field.w >= 8.0) return rotation;
     vec2 shift = field.xy * timing.x;
@@ -128,7 +134,8 @@ void main() {
         }
     }
     vec3 result = texture(world, sampleUV).rgb;
-    if (!inside(sampleUV)) confidence = 0.0;
+    if (!inside(sampleUV) || (policy.x > 0 && confidence > 0.0 && (policy.z != 0 || policy.w != 0)
+            && (protectedEdge(sampleUV) || protectedEdge(uv)))) confidence = 0.0;
     if (timing.x < 0.0 && policy.x == 2 && field.w < 8.0) {
         vec2 prior = sampleUV + field.xy + residual;
         vec4 older = texture(priorSurface, prior);

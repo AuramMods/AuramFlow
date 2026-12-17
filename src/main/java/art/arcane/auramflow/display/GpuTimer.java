@@ -7,7 +7,6 @@ import static org.lwjgl.opengl.GL33C.*;
 final class GpuTimer implements AutoCloseable {
     private final int query = GL.getCapabilities().OpenGL33 || GL.getCapabilities().GL_ARB_timer_query ? glGenQueries() : 0;
     private boolean pending, active;
-    private long duration;
 
     void begin() {
         if (query == 0 || pending) return;
@@ -25,11 +24,8 @@ final class GpuTimer implements AutoCloseable {
     long sample() {
         if (!pending || glGetQueryObjecti(query, GL_QUERY_RESULT_AVAILABLE) == 0) return 0;
         pending = false;
-        duration = glGetQueryObjectui64(query, GL_QUERY_RESULT);
-        return duration;
+        return glGetQueryObjectui64(query, GL_QUERY_RESULT);
     }
-
-    long duration() { return duration; }
 
     @Override public void close() {
         end();

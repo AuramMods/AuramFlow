@@ -10,6 +10,28 @@ import static art.arcane.auramflow.display.Cadence.Action.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CadenceTest {
+    @Test void completedSwapsRevealBacklogEvenWhenPickupIsFast() {
+        var load = new LoadControl();
+        for (int sample = 0; sample < 20; sample++) {
+            assertFalse(load.overloaded(16, 8, 13));
+            assertFalse(load.overloaded(26, 8, 22));
+            assertFalse(load.overloaded(32, 16, 13));
+        }
+        assertFalse(load.overloaded(42, 8, 13));
+        for (int sample = 0; sample < 3; sample++) assertFalse(load.overloaded(8, 8, 13));
+        assertFalse(load.overloaded(31, 8, 13));
+        assertFalse(load.overloaded(22, 8, 13));
+        assertTrue(load.overloaded(19, 8, 13));
+    }
+
+    @Test void cappedNativeRateCanExitAssistanceWithoutReenteringOnSmallFluctuations() {
+        assertTrue(Cadence.nativeEnough(119.5, 120, true));
+        assertTrue(Cadence.nativeEnough(59.8, 60, true));
+        assertTrue(Cadence.nativeEnough(115, 120, false));
+        assertFalse(Cadence.nativeEnough(115, 120, true));
+        assertFalse(Cadence.nativeEnough(80, 120, false));
+    }
+
     @Test void layerMotionNeedsContinuousContentAndWrappedHeadings() {
         var map = new Layer.Pose(Layer.Type.MAP, 40, 40, 30, 1, 359, 0);
         assertTrue(new Layer.Pose(Layer.Type.MAP, 40, 40, 30, 1, 1, 0).compatible(map));

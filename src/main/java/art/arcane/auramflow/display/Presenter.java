@@ -28,6 +28,7 @@ final class Presenter implements Runnable {
     private long lastReal;
     private volatile boolean stopping;
     volatile boolean failed;
+    volatile boolean backlogged;
 
     Presenter(Output output) {
         this.output = output;
@@ -122,7 +123,7 @@ final class Presenter implements Runnable {
         var config = current == null ? Settings.current() : current.settings;
         boolean animate = current != null && current.animating(previous)
                 && (config.mode != Settings.Mode.INTERPOLATE || !current.moving(previous, 1));
-        boolean motion = current != null && tier != LoadControl.Tier.REST && (animate || config.mode != Settings.Mode.INTERPOLATE
+        boolean motion = current != null && !backlogged && tier != LoadControl.Tier.REST && (animate || config.mode != Settings.Mode.INTERPOLATE
                 && (current.moving(previous, 1) || objectMotion));
         var action = clock.choose(now, next != null || held != null, motion, age, config.maxAge * 1_000_000L, config.fills);
         switch (action) {
@@ -139,7 +140,7 @@ final class Presenter implements Runnable {
                     clock.pair(held.follows(current) ? held.submitted - current.submitted : 0);
                     lastPrediction = -1;
                 }
-                if (config.mode == Settings.Mode.INTERPOLATE && tier != LoadControl.Tier.REST && held.follows(current) && clock.streak() < config.fills
+                if (!backlogged && config.mode == Settings.Mode.INTERPOLATE && tier != LoadControl.Tier.REST && held.follows(current) && clock.streak() < config.fills
                         && pending.get() == null && held.fps == current.fps) {
                     long delay = Math.min(config.queueMillis, config.delay) * 1_000_000L;
                     long maxAge = config.maxAge * 1_000_000L;
@@ -165,7 +166,13 @@ final class Presenter implements Runnable {
                 else output.real(current.composite, current.width, current.height, current.width, current.height);
                 output.renderStart = current.renderStart;
                 output.swap(FrameMeter.Kind.REAL, current.id, current.submitted, 0);
-                clock.presented(now, System.nanoTime(), true);
+                long returned = System.nanoTime();
+                clock.presented(now, returned, true);
+                if (current.settings.adaptive && current.settings.debug == Settings.Debug.NORMAL
+                        && load.overloaded(returned - current.submitted, clock.period(), current.settings.queueMillis * 1_000_000L)) {
+                    backlogged = true;
+                    return;
+                }
                 if (current.entityMotion && current.settings.objects && tier == LoadControl.Tier.FULL && current.follows(previous)
                         && !current.moving(previous, 1) && current.settings.mode != Settings.Mode.INTERPOLATE && pending.get() == null) {
                     output.timer.begin();

@@ -113,7 +113,9 @@ public final class Replay {
                 capture = "ui" + command;
                 animateAt = System.nanoTime() + 65_000_000;
             } else if (command.startsWith("vsync ")) {
-                game.getWindow().updateVsync(Boolean.parseBoolean(command.substring(6)));
+                boolean enabled = Boolean.parseBoolean(command.substring(6));
+                game.options.enableVsync().set(enabled);
+                game.getWindow().updateVsync(enabled);
             } else if (command.startsWith("cap ")) {
                 game.getWindow().setFramerateLimit(Integer.parseInt(command.substring(4)));
             } else if (command.startsWith("resize ")) {
