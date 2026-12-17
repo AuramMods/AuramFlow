@@ -10,6 +10,19 @@ import static art.arcane.auramflow.display.Cadence.Action.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CadenceTest {
+    @Test void layerMotionNeedsContinuousContentAndWrappedHeadings() {
+        var map = new Layer.Pose(Layer.Type.MAP, 40, 40, 30, 1, 359, 0);
+        assertTrue(new Layer.Pose(Layer.Type.MAP, 40, 40, 30, 1, 1, 0).compatible(map));
+        assertFalse(new Layer.Pose(Layer.Type.MAP, 400, 40, 30, 1, 1, 0).compatible(map));
+        assertFalse(new Layer.Pose(Layer.Type.MAP, 40, 40, 30, 1, 160, 0).compatible(map));
+        assertFalse(map.compatible(map));
+        var menu = new Layer.Pose(Layer.Type.MENU, 0, 0, 1, .75f, 0, 0);
+        assertFalse(menu.compatible(map));
+        var later = new Layer.Pose(Layer.Type.MENU, 0, 0, 1, .55f, 0, 0);
+        assertTrue(later.compatible(menu));
+        assertFalse(menu.compatible(later));
+    }
+
     @Test void repeatedOverrunsReduceWorkThenRecoverThroughAProbe() {
         var load = new LoadControl();
         load.observe(1, false, 1, 600);

@@ -69,17 +69,21 @@ final class Presenter implements Runnable {
         boolean slow = elapsed > options.gpuTenths * 100_000L || now - frame.submitted > clock.period() * 3 / 2;
         load.observe(now, slow, lost, options.recovery * 1_000_000L);
         var next = options.adaptive && options.debug == Settings.Debug.NORMAL ? load.tier(now) : LoadControl.Tier.FULL;
-        if (tier != next || current == null && next != LoadControl.Tier.FULL) {
+        if (tier != next) {
             tier = next;
             output.warp().light(tier != LoadControl.Tier.FULL);
         }
         FrameMeter.INSTANCE.load(tier.name(), elapsed);
     }
 
-    private void synthesize(Snapshot source, Snapshot before, float fraction) {
+    private void synthesize(Snapshot source, Snapshot before, float fraction, boolean worldMotion) {
         output.timer.begin();
-        try { output.warp().draw(source, before, fraction); }
+        try { output.warp().draw(source, before, fraction, worldMotion); }
         finally { output.timer.end(); }
+    }
+
+    private FrameMeter.Kind kind(Settings config, boolean worldMotion) {
+        return worldMotion && config.debug == Settings.Debug.NORMAL ? FrameMeter.Kind.GENERATED : FrameMeter.Kind.REPEAT;
     }
 
     @Override public void run() {
@@ -114,8 +118,10 @@ final class Presenter implements Runnable {
         long now = System.nanoTime();
         long age = current == null ? 0 : now - current.submitted;
         var config = current == null ? Settings.current() : current.settings;
-        boolean motion = current != null && config.mode != Settings.Mode.INTERPOLATE && tier != LoadControl.Tier.REST
-                && (current.moving(previous, 1) || objectMotion);
+        boolean animate = current != null && current.animating(previous)
+                && (config.mode != Settings.Mode.INTERPOLATE || !current.moving(previous, 1));
+        boolean motion = current != null && tier != LoadControl.Tier.REST && (animate || config.mode != Settings.Mode.INTERPOLATE
+                && (current.moving(previous, 1) || objectMotion));
         var action = clock.choose(now, next != null || held != null, motion, age, config.maxAge * 1_000_000L, config.fills);
         switch (action) {
             case IDLE -> LockSupport.park();
@@ -137,9 +143,9 @@ final class Presenter implements Runnable {
                     long maxAge = config.maxAge * 1_000_000L;
                     float fraction = clock.interpolate(now, current.submitted, held.submitted, delay, maxAge);
                     if (fraction < 0 && fraction > lastPrediction && held.moving(current, fraction - lastPrediction)) {
-                        synthesize(held, current, fraction);
+                        synthesize(held, current, fraction, true);
                         if (!stopping && pending.get() == null && System.nanoTime() - held.submitted < Math.min(delay, maxAge)) {
-                            output.swap(FrameMeter.Kind.GENERATED, held.id, held.submitted, fraction);
+                            output.swap(kind(config, true), held.id, held.submitted, fraction);
                             lastPrediction = fraction;
                             clock.presented(now, System.nanoTime(), false);
                         }
@@ -152,7 +158,7 @@ final class Presenter implements Runnable {
                 objectMotion = false;
                 lastPrediction = 0;
                 lastReal = now;
-                if (current.settings.debug != Settings.Debug.NORMAL) output.warp().draw(current, current.follows(previous) ? previous : current, 0);
+                if (current.settings.debug != Settings.Debug.NORMAL) output.warp().draw(current, current.follows(previous) ? previous : current, 0, false);
                 else output.real(current.composite, current.width, current.height, current.width, current.height);
                 output.swap(FrameMeter.Kind.REAL, current.id, current.submitted, 0);
                 clock.presented(now, System.nanoTime(), true);
@@ -169,8 +175,9 @@ final class Presenter implements Runnable {
                 long horizon = config.horizon * 1_000_000L;
                 if (config.mode == Settings.Mode.AUTO) horizon = Math.min(horizon, gap * (tier == LoadControl.Tier.FULL ? 95 : 65) / 100);
                 float fraction = Math.min(1.15f, (float)Math.min(now - lastReal, horizon) / gap);
-                if (fraction <= lastPrediction + 0.01f || (!current.moving(previous, fraction - lastPrediction)
-                        && (!objectMotion || !output.warp().objects(current)))) {
+                boolean worldMotion = config.mode != Settings.Mode.INTERPOLATE && (current.moving(previous, fraction - lastPrediction)
+                        || objectMotion && output.warp().objects(current));
+                if (fraction <= lastPrediction + 0.01f || !worldMotion && !animate) {
                     LockSupport.park();
                     return;
                 }
@@ -179,13 +186,13 @@ final class Presenter implements Runnable {
                     LockSupport.park();
                     return;
                 }
-                synthesize(current, previous, fraction);
+                synthesize(current, previous, fraction, worldMotion);
                 if (pending.get() != null || stopping) return;
                 if (System.nanoTime() - current.submitted > config.maxAge * 1_000_000L) {
                     LockSupport.park();
                     return;
                 }
-                output.swap(FrameMeter.Kind.GENERATED, current.id, current.submitted, fraction);
+                output.swap(kind(config, worldMotion), current.id, current.submitted, fraction);
                 lastPrediction = fraction;
                 clock.presented(now, System.nanoTime(), false);
             }

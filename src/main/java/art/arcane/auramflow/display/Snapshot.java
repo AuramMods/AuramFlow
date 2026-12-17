@@ -14,6 +14,12 @@ final class Snapshot {
     Settings settings;
     View view;
     boolean entityMotion;
+    final Layer map = new Layer(), transition = new Layer();
+    Layer layer = map;
+
+    boolean animating(Snapshot before) {
+        return follows(before) && layer.pose != null && layer.pose.compatible(before.layer.pose);
+    }
 
     boolean follows(Snapshot before) {
         return before != null && id == before.id + 1 && before.width == width && before.height == height
@@ -29,6 +35,10 @@ final class Snapshot {
 
     void begin(RenderTarget target, View view, Settings settings, int fps, int motion, int pipeline, long id) {
         recycle();
+        map.reset();
+        transition.reset();
+        transition.expire(view.time());
+        layer = map;
         this.id = id;
         this.view = view;
         this.settings = settings;
@@ -41,11 +51,11 @@ final class Snapshot {
             int unpack = glGetInteger(GL_PIXEL_UNPACK_BUFFER_BINDING);
             try {
                 glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-                world = allocate(false);
-                composite = allocate(false);
+                world = allocate(false, width, height);
+                composite = allocate(false, width, height);
                 if (motion != 0) {
                     reader = glGenFramebuffers();
-                    surface = allocate(true);
+                    surface = allocate(true, width, height);
                 }
             } finally {
                 glBindTexture(GL_TEXTURE_2D, texture);
@@ -82,7 +92,7 @@ final class Snapshot {
         submitted = System.nanoTime();
     }
 
-    private int allocate(boolean data) {
+    static int allocate(boolean data, int width, int height) {
         int texture = glGenTextures();
         glBindTexture(GL_TEXTURE_2D, texture);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, data ? GL_NEAREST : GL_LINEAR);
@@ -116,6 +126,8 @@ final class Snapshot {
 
     void close() {
         recycle();
+        map.close();
+        transition.close();
         glDeleteTextures(world);
         glDeleteTextures(composite);
         glDeleteTextures(surface);

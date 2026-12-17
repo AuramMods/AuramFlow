@@ -5,10 +5,13 @@ import art.arcane.auramflow.FrameMeter;
 import art.arcane.auramflow.Settings;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
 import org.joml.Matrix4f;
 import org.lwjgl.glfw.GLFWErrorCallback;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GLCapabilities;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
 
 import static org.lwjgl.glfw.GLFW.*;
 import static org.lwjgl.opengl.GL32C.*;
@@ -40,10 +43,20 @@ public final class Display {
         GLFWErrorCallback previous = glfwSetErrorCallback(null);
         try {
             glfwMakeContextCurrent(0);
-            glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-            glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
-            producer = glfwCreateWindow(16, 16, "AuramFlow render context", 0, window);
-            if (producer == 0) throw new IllegalStateException("GLFW sharing failed: " + glfwGetError(null));
+            for (int hint : new int[]{GLFW_CLIENT_API, GLFW_CONTEXT_CREATION_API, GLFW_CONTEXT_VERSION_MAJOR,
+                    GLFW_CONTEXT_VERSION_MINOR, GLFW_OPENGL_PROFILE, GLFW_OPENGL_FORWARD_COMPAT, GLFW_OPENGL_DEBUG_CONTEXT})
+                glfwWindowHint(hint, glfwGetWindowAttrib(window, hint));
+            producer = sharedWindow(window);
+            if (producer == 0) {
+                AuramFlow.LOG.warn("AuramFlow: {}. Retrying with a 3.2 core context", glfwFailure());
+                glfwDefaultWindowHints();
+                glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+                glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
+                glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+                glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+                producer = sharedWindow(window);
+                if (producer == 0) throw new IllegalStateException(glfwFailure());
+            }
             glfwMakeContextCurrent(window);
             GLCapabilities displayCaps = GL.createCapabilities();
             int texture = glGenTextures();
@@ -80,6 +93,20 @@ public final class Display {
         }
     }
 
+    private static long sharedWindow(long window) {
+        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
+        return glfwCreateWindow(16, 16, "AuramFlow render context", 0, window);
+    }
+
+    private static String glfwFailure() {
+        try (var stack = MemoryStack.stackPush()) {
+            var description = stack.callocPointer(1);
+            int error = glfwGetError(description);
+            return "GLFW sharing failed: " + error + " " + MemoryUtil.memUTF8Safe(description.get(0));
+        }
+    }
+
     static long fence() {
         long fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
         if (fence == 0) throw new IllegalStateException("Could not create handoff fence");
@@ -110,6 +137,51 @@ public final class Display {
     }
 
     public static boolean available() { return active != null; }
+
+    public static void map(GuiGraphics graphics, int left, int top, int size, float angle) {
+        if (active == null || active.writing == null) return;
+        Snapshot frame = active.writing;
+        if (!frame.settings.minimap || frame.settings.mapStrength == 0) return;
+        float scale = (float)Minecraft.getInstance().getWindow().getGuiScale();
+        graphics.flush();
+        active.layer(new Layer.Pose(Layer.Type.MAP, (left + size * .5f) * scale, frame.height - (top + size * .5f) * scale,
+                size * .5f * scale, 1, angle, 0));
+    }
+
+    public static void transition(GuiGraphics graphics, boolean book, float left, float top, float scale, float opacity) {
+        if (active == null || active.writing == null) return;
+        var settings = active.writing.settings;
+        if (settings.guiStrength == 0 || !(book ? settings.book : settings.menus)) return;
+        float units = (float)Minecraft.getInstance().getWindow().getGuiScale();
+        graphics.flush();
+        active.layer(new Layer.Pose(book ? Layer.Type.BOOK : Layer.Type.MENU, left * units, top * units,
+                scale, opacity, 0, book ? 30 * units : 0));
+    }
+
+    private void layer(Layer.Pose pose) {
+        writing.layer = pose.type() == Layer.Type.MAP ? writing.map : writing.transition;
+        try { writing.layer.begin(pose, writing.width, writing.height); }
+        catch (RuntimeException failure) {
+            writing.layer.close();
+            failed = true;
+            AuramFlow.LOG.error("AuramFlow: layer capture failed, stopping synthesis", failure);
+        }
+    }
+
+    public static void book(RenderTarget target) {
+        if (active == null || active.writing == null || target == null) return;
+        Layer layer = active.writing.transition;
+        if (layer.width == target.viewWidth && layer.height == target.viewHeight)
+            layer.finish(Layer.Type.BOOK, target.frameBufferId);
+    }
+
+    public static void endLayer(GuiGraphics graphics, boolean map) {
+        if (active == null || active.writing == null) return;
+        var layer = active.writing.layer;
+        if (!layer.pending()) return;
+        graphics.flush();
+        layer.finish(map ? Layer.Type.MAP : Layer.Type.MENU, glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING));
+    }
 
     public static void entity(net.minecraft.world.entity.Entity entity) {
         if (active == null || active.view == null || active.entityMotion) return;
@@ -219,7 +291,7 @@ public final class Display {
     private void submit(RenderTarget target) {
         sequence++;
         FrameMeter.INSTANCE.produce();
-        if (writing != null && !presenter.failed && writing.width == width && writing.height == height
+        if (writing != null && !failed && !presenter.failed && writing.width == width && writing.height == height
                 && target.viewWidth == width && target.viewHeight == height) {
             try {
                 writing.finish(target, sequence);

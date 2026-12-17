@@ -30,6 +30,7 @@ repositories {
 dependencies {
     minecraft 'net.minecraftforge:forge:1.20.1-47.4.10'
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+    compileOnly 'io.github.llamalad7:mixinextras-common:0.5.3'
     compileOnly files("${modDir.get()}/embeddium-0.3.31+mc1.20.1.jar")
     compileOnly files("${modDir.get()}/oculus-mc1.20.1-1.8.0.jar")
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'

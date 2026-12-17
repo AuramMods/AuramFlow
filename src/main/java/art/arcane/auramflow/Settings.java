@@ -12,6 +12,8 @@ import java.nio.file.StandardCopyOption;
 
 public final class Settings {
     public enum Mode { AUTO, PREDICT, INTERPOLATE }
+    public enum Format { SPLIT, COMPACT, TOTAL, DETAILED }
+    public enum Anchor { CENTER, LEFT, RIGHT }
     public enum Debug { NORMAL, DEPTH, MOTION, CONFIDENCE, MATERIAL, LAYERS, OBJECTS }
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path FILE = FMLPaths.CONFIGDIR.get().resolve("auramflow.json");
@@ -50,7 +52,17 @@ public final class Settings {
     public int recovery = 600;
     public int slack = 6;
     public boolean adaptive = true;
+    public boolean minimap = true;
+    public boolean menus = true;
+    public boolean book = true;
+    public int mapStrength = 100;
+    public int guiStrength = 100;
+    public int mapClamp = 8;
     public boolean meter = true;
+    public Format format = Format.SPLIT;
+    public Anchor anchor = Anchor.CENTER;
+    public int offsetX, offsetY;
+    public int scale = 90;
     public int sampleMillis = 1000;
 
     public static Settings current() {
@@ -68,6 +80,14 @@ public final class Settings {
             if (settings != null) {
                 if (settings.mode == null) settings.mode = Mode.AUTO;
                 if (settings.debug == null) settings.debug = Debug.NORMAL;
+                if (settings.anchor == null) settings.anchor = Anchor.CENTER;
+                if (settings.format == null) settings.format = Format.SPLIT;
+                settings.scale = Math.max(50, Math.min(150, settings.scale));
+                settings.offsetX = Math.max(-120, Math.min(120, settings.offsetX));
+                settings.offsetY = Math.max(-80, Math.min(80, settings.offsetY));
+                settings.guiStrength = Math.max(0, Math.min(125, settings.guiStrength));
+                settings.mapStrength = Math.max(0, Math.min(125, settings.mapStrength));
+                settings.mapClamp = Math.max(1, Math.min(20, settings.mapClamp));
                 settings.target = Math.max(30, Math.min(240, settings.target));
                 settings.minimum = Math.max(15, Math.min(90, settings.minimum));
                 settings.fills = Math.max(1, Math.min(4, settings.fills));

@@ -13,6 +13,7 @@ final class Warp implements AutoCloseable {
     private final int transform;
     private final int timing, policy, protection, weights;
     private final int movement;
+    private final int region, pose, animation;
     private Refinement refinement;
     private long fieldId = -1;
     private boolean light;
@@ -21,6 +22,11 @@ final class Warp implements AutoCloseable {
         program = link("warp.frag");
         glUniform1i(glGetUniformLocation(program, "composite"), 1);
         glUniform1i(glGetUniformLocation(program, "flow"), 5);
+        glUniform1i(glGetUniformLocation(program, "under"), 6);
+        glUniform1i(glGetUniformLocation(program, "over"), 7);
+        region = glGetUniformLocation(program, "region");
+        pose = glGetUniformLocation(program, "pose");
+        animation = glGetUniformLocation(program, "animation");
         transform = glGetUniformLocation(program, "sourceFromTarget");
         timing = glGetUniformLocation(program, "timing");
         policy = glGetUniformLocation(program, "policy");
@@ -93,18 +99,47 @@ final class Warp implements AutoCloseable {
         glBindTexture(GL_TEXTURE_2D, before.surface != 0 ? before.surface : before.world);
     }
 
-    void draw(Snapshot source, Snapshot before, float fraction) {
+    private void layer(Snapshot source, Snapshot before, float fraction) {
+        Layer layer = source.layer;
+        boolean moving = source.animating(before) && fraction != 0;
+        glActiveTexture(GL_TEXTURE6);
+        glBindTexture(GL_TEXTURE_2D, moving ? layer.under : source.world);
+        glActiveTexture(GL_TEXTURE7);
+        glBindTexture(GL_TEXTURE_2D, moving ? layer.over : source.world);
+        if (!moving) {
+            glUniform4f(region, 0, 0, 0, 0);
+            return;
+        }
+        var current = layer.pose;
+        var prior = before.layer.pose;
         var options = source.settings;
-        float advance = fraction * options.camera / 100f;
+        float amount = options.guiStrength * fraction / 100f;
+        float angle = View.delta(prior.rotation(), current.rotation()) * fraction * options.mapStrength / 100f;
+        float radians = (float)Math.toRadians(Math.max(-options.mapClamp, Math.min(options.mapClamp, angle)));
+        float scale = Math.max(.001f, current.scale() + amount * (current.scale() - prior.scale()));
+        float opacity = current.opacity() + (current.opacity() - prior.opacity()) * amount;
+        if (current.type() == Layer.Type.MENU) opacity = (float)(current.opacity() * Math.pow(current.opacity() / prior.opacity(), amount));
+        glUniform4f(region, layer.left, layer.bottom, current.type().ordinal(), current.clip());
+        float alpha = Math.max(0, Math.min(1, opacity));
+        boolean book = current.type() == Layer.Type.BOOK;
+        glUniform4f(pose, current.left(), current.top(), current.scale() / scale, book ? alpha : alpha / current.opacity());
+        glUniform4f(animation, amount * (current.left() - prior.left()), amount * (current.top() - prior.top()),
+                book ? current.opacity() : (float)Math.cos(radians), (float)Math.sin(radians));
+    }
+
+    void draw(Snapshot source, Snapshot before, float fraction, boolean worldMotion) {
+        var options = source.settings;
+        float advance = worldMotion ? fraction * options.camera / 100f : 0;
         var reprojection = source.view.sourceFromTarget(before.view, advance);
-        prepare(source, before);
+        if (worldMotion || options.debug == art.arcane.auramflow.Settings.Debug.OBJECTS) prepare(source, before);
         bind(source, before);
         glViewport(0, 0, source.width, source.height);
         glUseProgram(program);
+        layer(source, before, fraction);
         boolean refine = !light && fieldId == source.id;
         glActiveTexture(GL_TEXTURE5);
         glBindTexture(GL_TEXTURE_2D, refine ? refinement.texture : source.world);
-        glUniform3f(movement, refine ? options.objectStrength / 100f : 0f, fraction, options.spacing);
+        glUniform3f(movement, refine ? options.objectStrength / 100f : 0f, worldMotion ? fraction : 0, options.spacing);
         glUniform4f(timing, advance, options.maxMotion, options.depthTolerance / 100f, light ? 0 : options.edge);
         glUniform4i(policy, source.surface == 0 ? 0 : options.depth ? 2 : 1, options.debug.ordinal(), options.hands ? 1 : 0, options.portals ? 1 : 0);
         glUniform4f(protection, options.reactive ? 1 : 0, options.distant ? 1 : 0, options.transparency / 100f, options.particles / 100f);

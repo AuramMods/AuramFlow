@@ -25,16 +25,37 @@ public final class Replay {
     private long period, deadline;
     private float yawSpeed, strafe;
     private boolean movingCow;
+    private boolean tooltip;
+    private BookFixture book;
+    private long animateAt;
+    private String capture;
+    private int rendered;
 
     public Replay() {
         MinecraftForge.EVENT_BUS.addListener(this::tick);
         MinecraftForge.EVENT_BUS.addListener(this::render);
+        MinecraftForge.EVENT_BUS.addListener(this::overlay);
+    }
+
+    private void overlay(net.minecraftforge.client.event.RenderGuiEvent.Post event) {
+        if (book != null && !book.render(event.getGuiGraphics())) book = null;
+        if (!tooltip) return;
+        var game = Minecraft.getInstance();
+        var graphics = event.getGuiGraphics();
+        graphics.renderTooltip(game.font, Component.literal((rendered / 4) % 2 == 0 ? "§eGold ingot × 17" : "§bIce"),
+                graphics.guiWidth() / 2 + 8, graphics.guiHeight() / 2 + 12);
     }
 
     private void render(TickEvent.RenderTickEvent event) {
         if (event.phase != TickEvent.Phase.START) return;
         var player = Minecraft.getInstance().player;
         if (player == null) return;
+        rendered++;
+        if (capture != null && System.nanoTime() >= animateAt) {
+            var window = Minecraft.getInstance().getWindow();
+            Recorder.arm(capture, window.getWidth(), window.getHeight());
+            capture = null;
+        }
         if (period > 0) {
             long now = System.nanoTime();
             if (deadline > now) LockSupport.parkNanos(deadline - now);
@@ -81,6 +102,16 @@ public final class Replay {
                 game.player.yRotO = game.player.getYRot();
             } else if (command.startsWith("cow ")) {
                 movingCow = Boolean.parseBoolean(command.substring(4));
+            } else if (command.startsWith("tooltip ")) {
+                tooltip = Boolean.parseBoolean(command.substring(8));
+            } else if (command.equals("book")) {
+                book = new BookFixture(game.getWindow().getGuiScaledWidth(), game.getWindow().getGuiScaledHeight());
+                capture = "uibook";
+                animateAt = System.nanoTime() + 525_000_000L;
+            } else if (command.equals("pause") || command.equals("unpause")) {
+                game.setScreen(command.equals("pause") ? new net.minecraft.client.gui.screens.PauseScreen(true) : null);
+                capture = "ui" + command;
+                animateAt = System.nanoTime() + 65_000_000;
             } else if (command.startsWith("vsync ")) {
                 game.getWindow().updateVsync(Boolean.parseBoolean(command.substring(6)));
             } else if (command.startsWith("resize ")) {

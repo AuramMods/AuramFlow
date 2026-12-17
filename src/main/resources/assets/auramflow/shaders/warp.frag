@@ -7,6 +7,11 @@ uniform sampler2D surface;
 uniform sampler2D history;
 uniform sampler2D priorSurface;
 uniform sampler2D flow;
+uniform sampler2D under;
+uniform sampler2D over;
+uniform vec4 region;
+uniform vec4 pose;
+uniform vec4 animation;
 uniform vec3 movement;
 uniform mat4 sourceFromTarget;
 uniform vec4 timing;
@@ -30,6 +35,38 @@ vec2 displacement(vec4 field, vec2 rotation, vec2 size) {
     return shift * min(1.0, timing.y / max(0.0001, length(shift * size)));
 }
 
+vec3 compose(vec2 size, vec3 result, vec3 original, vec3 finalPixel) {
+    bool overlay = peak(abs(finalPixel - original)) > .001;
+    vec3 latest = overlay ? finalPixel : result;
+    if (region.z == 0.0) return latest;
+    vec2 pixel = uv * size;
+    vec2 extent = vec2(textureSize(under,0));
+    vec2 local = (pixel - region.xy) / extent;
+    if (!inside(local) || size.y - pixel.y < region.w) return latest;
+    vec3 background = texture(under,local).rgb;
+    vec4 ink = texture(over,local);
+    vec3 after = region.z == 3.0 ? background * (1.0 - ink.a * animation.z) + ink.rgb * animation.z : ink.rgb;
+    if (peak(abs(clamp(after,0.0,1.0) - finalPixel)) > .006) return finalPixel;
+    if (region.z == 2.0) return mix(background, after, pose.w);
+    vec2 source;
+    if (region.z == 1.0) {
+        mat2 turn = mat2(animation.z,animation.w,-animation.w,animation.z);
+        source = (pose.xy + turn * (pixel - pose.xy) - region.xy) / extent;
+    } else {
+        vec2 topDown = vec2(pixel.x, size.y-pixel.y);
+        vec2 book = pose.xy + (topDown - pose.xy - animation.xy) * pose.z;
+        source = vec2(book.x, size.y - book.y) / extent;
+    }
+    vec3 baseColor = peak(abs(background-original)) > .002 ? background : result;
+    if (!inside(source) || size.y - source.y * extent.y < region.w) return baseColor;
+    vec4 foreground = texture(over,source);
+    if (region.z == 3.0) return baseColor * (1.0 - foreground.a * pose.w) + foreground.rgb * pose.w;
+    vec3 content = foreground.rgb;
+    vec3 previous = texture(under,source).rgb;
+    if (peak(abs(content-previous)) < .002) return baseColor;
+    return clamp(mix(background, content, pose.w), 0.0, 1.0);
+}
+
 void main() {
     vec4 position = sourceFromTarget * vec4(uv * 2.0 - 1.0, 0.0, 1.0);
     vec2 size = vec2(textureSize(world, 0));
@@ -37,7 +74,6 @@ void main() {
     rotation *= min(1.0, timing.y / max(0.0001, length(rotation * size)));
     vec3 original = texture(world, uv).rgb;
     vec3 finalPixel = texture(composite, uv).rgb;
-    bool overlay = peak(abs(finalPixel - original)) > 0.001;
     vec4 base = policy.x > 0 ? texture(surface, uv) : vec4(0,0,1,1);
     vec2 sampleUV = uv + rotation;
     float confidence = 1.0;
@@ -112,5 +148,5 @@ void main() {
     if (policy.y == 4) result = classes[clamp(int(base.w),0,9)];
     if (policy.y == 5) result = original * .2;
     if (policy.y == 6) result = dot(residual,residual) > 0.0 ? vec3(.5 + residual * size / 24.0,1.0) : original * .16;
-    color = vec4(overlay ? finalPixel : result, 1.0);
+    color = vec4(compose(size, result, original, finalPixel), 1.0);
 }

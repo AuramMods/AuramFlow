@@ -2,22 +2,20 @@ package art.arcane.auramflow.mixin;
 
 import art.arcane.auramflow.display.Display;
 import com.google.common.collect.ImmutableList;
-import net.irisshaders.iris.gl.shader.StandardMacros;
+import net.irisshaders.iris.shaderpack.ShaderPack;
 import net.irisshaders.iris.helpers.StringPair;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 
 @Pseudo
-@Mixin(value = StandardMacros.class, remap = false)
+@Mixin(value = ShaderPack.class, remap = false)
 abstract class MacrosMixin {
-    @Inject(method = "createStandardEnvironmentDefines", at = @At("RETURN"), cancellable = true)
-    private static void auramflow$export(CallbackInfoReturnable<ImmutableList<StringPair>> result) {
-        if (Display.available()) {
-            result.setReturnValue(ImmutableList.<StringPair>builder().addAll(result.getReturnValue())
-                    .add(new StringPair("AURAM_FLOW_V1", "1")).build());
-        }
+    @ModifyVariable(method = "<init>(Ljava/nio/file/Path;Ljava/util/Map;Lcom/google/common/collect/ImmutableList;)V",
+            at = @At("HEAD"), argsOnly = true, ordinal = 0)
+    private static ImmutableList<StringPair> auramflow$export(ImmutableList<StringPair> macros) {
+        if (!Display.available() || macros.stream().anyMatch(pair -> pair.key().equals("AURAM_FLOW_V1"))) return macros;
+        return ImmutableList.<StringPair>builder().addAll(macros).add(new StringPair("AURAM_FLOW_V1", "1")).build();
     }
 }

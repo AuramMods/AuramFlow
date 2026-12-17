@@ -21,6 +21,7 @@ public final class Recorder {
     private static volatile String label;
     private static long start, lastFlush;
     private static boolean moving;
+    private static String sequence;
     private static int width, height;
 
     public static void arm(String name, int screenWidth, int screenHeight) {
@@ -31,9 +32,27 @@ public final class Recorder {
 
     public static void before(FrameMeter.Kind kind, long id) {
         start = System.nanoTime();
-        if (label == null) return;
-        if (kind == FrameMeter.Kind.GENERATED) moving = true;
-        if (label.startsWith("any") || moving || frames.isEmpty()) {
+        String request = label;
+        if (request == null) return;
+        if (!request.equals(sequence)) {
+            frames.forEach(frame -> glDeleteTextures(frame.texture));
+            frames.clear();
+            moving = false;
+            sequence = request;
+        }
+        if (!request.startsWith("any") && !moving) {
+            if (kind == FrameMeter.Kind.REAL) {
+                if (!frames.isEmpty()) glDeleteTextures(frames.remove(0).texture);
+            } else {
+                if (frames.isEmpty()) return;
+                moving = kind == FrameMeter.Kind.GENERATED || request.startsWith("ui");
+                if (!moving) {
+                    glDeleteTextures(frames.remove(0).texture);
+                    return;
+                }
+            }
+        }
+        {
             int read = glGetInteger(GL_READ_FRAMEBUFFER_BINDING);
             int bound = glGetInteger(GL_TEXTURE_BINDING_2D);
             int texture = glGenTextures();
@@ -43,7 +62,7 @@ public final class Recorder {
             glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 0, 0, width, height, 0);
             glBindTexture(GL_TEXTURE_2D, bound);
             glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
-            frames.add(new Image(texture, width, height, label + "-" + frames.size() + "-" + id + "-" + kind));
+            frames.add(new Image(texture, width, height, sequence + "-" + frames.size() + "-" + id + "-" + kind));
         }
     }
 
@@ -82,6 +101,6 @@ public final class Recorder {
         glBindTexture(GL_TEXTURE_2D, bound);
         frames.clear();
         moving = false;
-        label = null;
+        if (sequence.equals(label)) label = null;
     }
 }
