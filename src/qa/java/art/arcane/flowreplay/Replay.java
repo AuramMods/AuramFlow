@@ -145,6 +145,11 @@ public final class Replay {
                 System.out.println("FLOW_FOV " + game.options.fov().get());
             } else if (command.startsWith("flick ")) {
                 flick(game, Double.parseDouble(command.substring(6)));
+            } else if (command.startsWith("swing ")) {
+                String[] arguments = command.split(" ");
+                game.player.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
+                capture = arguments[1];
+                animateAt = System.nanoTime() + (arguments.length > 2 ? Long.parseLong(arguments[2]) : 55) * 1_000_000L;
             } else if (command.startsWith("freeze ")) {
                 Recorder.freeze(Boolean.parseBoolean(command.substring(7)));
             } else if (command.startsWith("cow ")) {
