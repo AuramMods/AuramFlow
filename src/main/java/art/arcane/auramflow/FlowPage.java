@@ -19,6 +19,21 @@ final class FlowPage implements OptionStorage<Settings> {
     }
 
     private OptionPage build() {
+        OptionGroup general = OptionGroup.createBuilder()
+                .setId(OptionIdentifier.create(AuramFlow.ID, "general"))
+                .add(OptionImpl.createBuilder(Boolean.class, this)
+                        .setId(OptionIdentifier.create(AuramFlow.ID, "enabled", Boolean.class))
+                        .setName(Component.literal("Frame generation"))
+                        .setTooltip(Component.literal("Fill gaps between real world renders. Does not change tick speed or mouse polling. Disable to compare real frames only."))
+                        .setBinding((config, value) -> config.enabled = value, config -> config.enabled)
+                        .setControl(TickBoxControl::new).build())
+                .add(OptionImpl.createBuilder(Integer.class, this)
+                        .setId(OptionIdentifier.create(AuramFlow.ID, "target", Integer.class))
+                        .setName(Component.literal("Target FPS"))
+                        .setTooltip(Component.literal("Maximum assisted cadence, subject to refresh and the game limit. Faster real rendering stays uncapped by AuramFlow."))
+                        .setBinding((config, value) -> config.target = value, config -> config.target)
+                        .setControl(option -> new SliderControl(option, 30, 240, 1, value -> Component.literal(value + " FPS")))
+                        .build()).build();
         OptionGroup stats = OptionGroup.createBuilder()
                 .setId(OptionIdentifier.create(AuramFlow.ID, "stats"))
                 .add(OptionImpl.createBuilder(Boolean.class, this)
@@ -34,7 +49,7 @@ final class FlowPage implements OptionStorage<Settings> {
                         .setBinding((config, value) -> config.sampleMillis = value, config -> config.sampleMillis)
                         .setControl(option -> new SliderControl(option, 250, 3000, 250, value -> Component.literal(value + " ms")))
                         .setEnabledPredicate(() -> draft.meter).build()).build();
-        return new OptionPage(OptionIdentifier.create(AuramFlow.ID, "flow"), Component.literal("AuramFlow"), ImmutableList.of(stats));
+        return new OptionPage(OptionIdentifier.create(AuramFlow.ID, "flow"), Component.literal("AuramFlow"), ImmutableList.of(general, stats));
     }
 
     @Override public Settings getData() { return draft; }

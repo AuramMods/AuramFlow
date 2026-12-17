@@ -31,7 +31,11 @@ dependencies {
     minecraft 'net.minecraftforge:forge:1.20.1-47.4.10'
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
     compileOnly files("${modDir.get()}/embeddium-0.3.31+mc1.20.1.jar")
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
 }
+
+test { useJUnitPlatform() }
 
 mixin {
     add sourceSets.main, 'auramflow.refmap.json'
@@ -45,9 +49,10 @@ jar {
 }
 
 sourceSets {
-    qa { compileClasspath += sourceSets.main.compileClasspath }
+    qa { compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output }
 }
 tasks.register('qaJar', Jar) {
+    manifest.attributes 'MixinConfigs': 'flowreplay.mixins.json'
     archiveBaseName = 'FlowReplay'
     destinationDirectory = layout.buildDirectory.dir('qa')
     from sourceSets.qa.output

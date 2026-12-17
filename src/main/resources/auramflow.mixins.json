@@ -4,6 +4,6 @@
   "package": "art.arcane.auramflow.mixin",
   "compatibilityLevel": "JAVA_17",
   "refmap": "auramflow.refmap.json",
-  "client": ["FlipMixin", "MinimapMixin"],
+  "client": ["WindowMixin", "BlitMixin", "WorldMixin", "FlipMixin", "MinimapMixin"],
   "injectors": { "defaultRequire": 1 }
 }

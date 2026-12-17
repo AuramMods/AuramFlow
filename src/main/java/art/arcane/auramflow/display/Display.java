@@ -1,0 +1,253 @@
+package art.arcane.auramflow.display;
+
+import art.arcane.auramflow.AuramFlow;
+import art.arcane.auramflow.FrameMeter;
+import art.arcane.auramflow.Settings;
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import net.minecraft.client.Minecraft;
+import org.joml.Matrix4f;
+import org.lwjgl.glfw.GLFWErrorCallback;
+import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GLCapabilities;
+
+import static org.lwjgl.glfw.GLFW.*;
+import static org.lwjgl.opengl.GL32C.*;
+
+public final class Display {
+    private static Display active;
+    private final long producer;
+    private final Output output;
+    private RenderTarget source;
+    private int width, height;
+    private Presenter presenter;
+    private Snapshot writing;
+    private View view;
+    private long sequence, lastView, refreshAt, resumeAt;
+    private int refresh, target;
+    private double intervalNanos;
+    private boolean failed;
+
+    private Display(long producer, Output output) {
+        this.producer = producer;
+        this.output = output;
+    }
+
+    public static long open(long window) {
+        if (Boolean.getBoolean("auramflow.disable")) return window;
+        long producer = 0;
+        GLFWErrorCallback previous = glfwSetErrorCallback(null);
+        try {
+            glfwMakeContextCurrent(0);
+            glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+            glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
+            producer = glfwCreateWindow(16, 16, "AuramFlow render context", 0, window);
+            if (producer == 0) throw new IllegalStateException("GLFW sharing failed: " + glfwGetError(null));
+            glfwMakeContextCurrent(window);
+            GLCapabilities displayCaps = GL.createCapabilities();
+            int texture = glGenTextures();
+            glBindTexture(GL_TEXTURE_2D, texture);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0L);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            long ready = fence();
+            try {
+                glfwMakeContextCurrent(producer);
+                GL.createCapabilities();
+                if (!glIsSync(ready) || !glIsTexture(texture)) throw new IllegalStateException("Textures or fences not shared");
+                glWaitSync(ready, 0, GL_TIMEOUT_IGNORED);
+            } finally {
+                glfwMakeContextCurrent(window);
+                GL.setCapabilities(displayCaps);
+                glDeleteSync(ready);
+                glDeleteTextures(texture);
+            }
+            var output = new Output(window, displayCaps);
+            glfwMakeContextCurrent(0);
+            GL.setCapabilities(null);
+            active = new Display(producer, output);
+            AuramFlow.LOG.info("AuramFlow: shared renderer ready");
+            return producer;
+        } catch (RuntimeException | LinkageError failure) {
+            glfwMakeContextCurrent(window);
+            if (producer != 0) glfwDestroyWindow(producer);
+            AuramFlow.LOG.error("AuramFlow: using native context", failure);
+            return window;
+        } finally {
+            glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
+            glfwWindowHint(GLFW_FOCUSED, GLFW_TRUE);
+            glfwSetErrorCallback(previous);
+        }
+    }
+
+    static long fence() {
+        long fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (fence == 0) throw new IllegalStateException("Could not create handoff fence");
+        glFlush();
+        return fence;
+    }
+
+    static void awaitGpu(long fence) {
+        glWaitSync(fence, 0, GL_TIMEOUT_IGNORED);
+        glDeleteSync(fence);
+    }
+
+    public static int interval(int interval) {
+        if (active == null) return interval;
+        active.output.interval = interval;
+        return 0;
+    }
+
+    public static void begin() {
+        if (active == null) return;
+        active.view = null;
+        if (active.writing != null) {
+            active.presenter.discard(active.writing);
+            active.writing = null;
+        }
+    }
+
+    public static void camera(Matrix4f projection) {
+        if (active != null) active.sample(Minecraft.getInstance(), projection);
+    }
+
+    private void sample(Minecraft game, Matrix4f projection) {
+        Settings settings = Settings.current();
+        if (!settings.enabled) {
+            failed = false;
+            return;
+        }
+        if (failed || game.level == null || game.getOverlay() != null || !game.isWindowActive()
+                || glfwGetWindowAttrib(output.window, GLFW_ICONIFIED) != 0) return;
+        long now = System.nanoTime();
+        if (now >= refreshAt) {
+            var monitor = game.getWindow().findBestMonitor();
+            var mode = monitor == null ? null : glfwGetVideoMode(monitor.getMonitor());
+            refresh = mode == null ? game.getWindow().getRefreshRate() : mode.refreshRate();
+            refreshAt = now + 500_000_000L;
+        }
+        target = Math.min(settings.target, game.getWindow().getFramerateLimit());
+        if (refresh > 0) target = Math.min(target, refresh);
+        long delta = now - lastView;
+        lastView = now;
+        if (delta > 150_000_000L || delta <= 0) {
+            intervalNanos = 0;
+            return;
+        }
+        intervalNanos = intervalNanos == 0 ? delta : intervalNanos + 0.09 * (delta - intervalNanos);
+        double fps = 1.0e9 / intervalNanos;
+        if (now < resumeAt) return;
+        if (target <= settings.minimum || fps < settings.minimum - (presenter == null ? 0 : 4)
+                || fps >= target * (presenter == null ? 0.94 : 1.01)) {
+            if (presenter != null) resumeAt = now + 500_000_000L;
+            return;
+        }
+        var camera = game.gameRenderer.getMainCamera();
+        var position = camera.getPosition();
+        view = new View(now, System.identityHashCode(game.level), camera.getYRot(), camera.getXRot(),
+                position.x, position.y, position.z, new Matrix4f(projection));
+    }
+
+    public static void world() {
+        if (active != null && active.view != null) active.capture(Minecraft.getInstance().getMainRenderTarget());
+    }
+
+    private void capture(RenderTarget targetBuffer) {
+        if (presenter != null && presenter.failed) {
+            failed = true;
+            return;
+        }
+        if (presenter == null) {
+            presenter = new Presenter(output);
+            AuramFlow.LOG.info("AuramFlow: presenting at up to {} fps, monitor {} Hz, {}x{}", target, refresh, targetBuffer.viewWidth, targetBuffer.viewHeight);
+        }
+        writing = presenter.acquire();
+        if (writing == null) {
+            FrameMeter.INSTANCE.drop();
+            return;
+        }
+        try {
+            writing.begin(targetBuffer, view, Settings.current(), target);
+        } catch (RuntimeException failure) {
+            presenter.discard(writing);
+            writing = null;
+            failed = true;
+            AuramFlow.LOG.error("AuramFlow: snapshot failed, returning to real frames", failure);
+        }
+    }
+
+    public static void blit(RenderTarget target, int width, int height) {
+        if (active == null) return;
+        active.source = target;
+        active.width = width;
+        active.height = height;
+    }
+
+    public static void swap(long window) {
+        if (active == null || window != active.output.window) {
+            FrameMeter.INSTANCE.produce();
+            glfwSwapBuffers(window);
+            if (glfwGetError(null) == 0) FrameMeter.INSTANCE.swapped(System.nanoTime(), FrameMeter.Kind.REAL);
+            else FrameMeter.INSTANCE.failure();
+        } else if (active.source != null) {
+            active.submit(active.source);
+            active.source = null;
+        }
+    }
+
+    private void submit(RenderTarget target) {
+        sequence++;
+        FrameMeter.INSTANCE.produce();
+        if (writing != null && !presenter.failed && writing.width == width && writing.height == height
+                && target.viewWidth == width && target.viewHeight == height) {
+            try {
+                writing.finish(target, sequence);
+                presenter.submit(writing);
+                writing = null;
+                return;
+            } catch (RuntimeException failure) {
+                failed = true;
+                AuramFlow.LOG.error("AuramFlow: could not publish snapshot", failure);
+            }
+        }
+        if (presenter != null && writing == null && view != null && !presenter.failed && !failed) return;
+        stop();
+        GLCapabilities game = GL.getCapabilities();
+        long ready = fence();
+        long done = 0;
+        output.attach();
+        try {
+            awaitGpu(ready);
+            try {
+                output.real(target.getColorTextureId(), target.viewWidth, target.viewHeight, width, height);
+                output.swap(FrameMeter.Kind.REAL, sequence, System.nanoTime(), 0);
+            } catch (RuntimeException failure) {
+                AuramFlow.LOG.error("AuramFlow: retrying display after failed blit", failure);
+                output.release();
+                output.real(target.getColorTextureId(), target.viewWidth, target.viewHeight, width, height);
+                output.swap(FrameMeter.Kind.REAL, sequence, System.nanoTime(), 0);
+            }
+            done = fence();
+        } finally {
+            glfwMakeContextCurrent(producer);
+            GL.setCapabilities(game);
+        }
+        awaitGpu(done);
+    }
+
+    private void stop() {
+        if (presenter == null) return;
+        presenter.discard(writing);
+        writing = null;
+        presenter.close();
+        failed |= presenter.failed;
+        presenter = null;
+    }
+
+    public static void close() {
+        if (active == null) return;
+        active.stop();
+        active.output.attach();
+        active.output.close();
+        glfwDestroyWindow(active.producer);
+        active = null;
+    }
+}

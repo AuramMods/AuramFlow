@@ -11,6 +11,14 @@ public final class FrameMeter {
     private final Kind[] kinds = new Kind[times.length];
     private int cursor;
     private int size;
+    private long dropped, failed, produced;
+
+    public synchronized void drop() { dropped++; }
+    public synchronized long dropped() { return dropped; }
+    public synchronized void failure() { failed++; }
+    public synchronized long failed() { return failed; }
+    public synchronized void produce() { produced++; }
+    public synchronized long produced() { return produced; }
 
     public synchronized void swapped(long now, Kind kind) {
         times[cursor] = now;

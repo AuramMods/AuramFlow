@@ -1,0 +1,13 @@
+server gamemode spectator @p
+server gamerule doDaylightCycle false
+server time set 6000
+server execute in minecraft:overworld run tp @p 3.5 124 -22.5 0 12
+server fill -10 122 -16 16 122 -1 minecraft:stone
+server fill 3 123 -8 4 123 -8 minecraft:campfire
+server fill 3 123 -11 3 135 -11 minecraft:red_concrete
+server fill 0 123 -11 0 129 -11 minecraft:gold_block
+server fill 7 123 -11 7 128 -11 minecraft:blue_concrete
+server fill -8 123 -15 14 123 -15 minecraft:oak_fence
+wait 57
+snapshot pack=AuramBliss dimension=minecraft:overworld iris=true
+capture end

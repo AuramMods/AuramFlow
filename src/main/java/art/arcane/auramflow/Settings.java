@@ -15,6 +15,12 @@ public final class Settings {
     private static final Path FILE = FMLPaths.CONFIGDIR.get().resolve("auramflow.json");
     private static volatile Settings active = load();
 
+    public boolean enabled = true;
+    public int target = 120;
+    public int minimum = 30;
+    public int fills = 2;
+    public int maxAge = 25;
+    public int horizon = 18;
     public boolean meter = true;
     public int sampleMillis = 1000;
 
@@ -31,6 +37,11 @@ public final class Settings {
         try (var input = Files.newBufferedReader(FILE)) {
             Settings settings = JSON.fromJson(input, Settings.class);
             if (settings != null) {
+                settings.target = Math.max(30, Math.min(240, settings.target));
+                settings.minimum = Math.max(15, Math.min(90, settings.minimum));
+                settings.fills = Math.max(1, Math.min(4, settings.fills));
+                settings.maxAge = Math.max(5, Math.min(60, settings.maxAge));
+                settings.horizon = Math.max(1, Math.min(50, settings.horizon));
                 settings.sampleMillis = Math.max(250, Math.min(3000, Math.round(settings.sampleMillis / 250f) * 250));
                 return settings;
             }

@@ -1,0 +1,86 @@
+package art.arcane.auramflow.display;
+
+import art.arcane.auramflow.AuramFlow;
+import art.arcane.auramflow.FrameMeter;
+import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GLCapabilities;
+
+import static org.lwjgl.glfw.GLFW.*;
+import static org.lwjgl.opengl.GL32C.*;
+
+final class Output {
+    final long window;
+    private final GLCapabilities capabilities;
+    private final int read = glGenFramebuffers();
+    volatile int interval;
+    private int appliedInterval = Integer.MIN_VALUE;
+    private Warp warp;
+
+    Warp warp() {
+        if (warp == null) warp = new Warp();
+        return warp;
+    }
+
+    Output(long window, GLCapabilities capabilities) {
+        this.window = window;
+        this.capabilities = capabilities;
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_FRAMEBUFFER_SRGB);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_BLEND);
+        glColorMask(true, true, true, true);
+    }
+
+    void attach() {
+        glfwMakeContextCurrent(window);
+        if (glfwGetCurrentContext() != window) throw new IllegalStateException("Display context not current");
+        GL.setCapabilities(capabilities);
+    }
+
+    void real(int texture, int sourceWidth, int sourceHeight, int width, int height) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+        glBlitFramebuffer(0, 0, sourceWidth, sourceHeight, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    }
+
+    void release() {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        for (int unit = 0; unit < 2; unit++) {
+            glActiveTexture(GL_TEXTURE0 + unit);
+            glBindTexture(GL_TEXTURE_2D, 0);
+        }
+        glActiveTexture(GL_TEXTURE0);
+        glBindVertexArray(0);
+        glUseProgram(0);
+    }
+
+    void swap(FrameMeter.Kind kind, long id, long submitted, float fraction) {
+        int requested = interval;
+        if (appliedInterval != requested) {
+            glfwSwapInterval(requested);
+            appliedInterval = requested;
+        }
+        int error = glGetError();
+        if (error != 0) {
+            FrameMeter.INSTANCE.failure();
+            throw new IllegalStateException("Display GL error during " + kind + ": " + error);
+        }
+        glfwSwapBuffers(window);
+        int failure = glfwGetError(null);
+        if (failure != 0) {
+            FrameMeter.INSTANCE.failure();
+            AuramFlow.LOG.error("AuramFlow: swap error {}", failure);
+            return;
+        }
+        FrameMeter.INSTANCE.swapped(System.nanoTime(), kind);
+    }
+
+    void close() {
+        if (warp != null) warp.close();
+        glDeleteFramebuffers(read);
+    }
+}

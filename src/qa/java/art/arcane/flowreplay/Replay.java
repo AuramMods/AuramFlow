@@ -16,14 +16,33 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 
 @Mod("flowreplay")
 public final class Replay {
     private final Path request = Path.of("flow-command");
     private long next;
+    private long period, deadline;
+    private float yawSpeed;
 
     public Replay() {
         MinecraftForge.EVENT_BUS.addListener(this::tick);
+        MinecraftForge.EVENT_BUS.addListener(this::render);
+    }
+
+    private void render(TickEvent.RenderTickEvent event) {
+        if (event.phase != TickEvent.Phase.START) return;
+        var player = Minecraft.getInstance().player;
+        if (player == null) return;
+        if (period > 0) {
+            long now = System.nanoTime();
+            if (deadline > now) LockSupport.parkNanos(deadline - now);
+            deadline = Math.max(deadline + period, System.nanoTime() + period / 2);
+        }
+        if (yawSpeed != 0) {
+            player.setYRot(player.getYRot() + yawSpeed);
+            player.yRotO = player.getYRot();
+        }
     }
 
     private void tick(TickEvent.ClientTickEvent event) {
@@ -34,7 +53,26 @@ public final class Replay {
         try {
             String command = Files.readString(request).strip();
             Files.delete(request);
-            if (command.equals("open")) {
+            if (command.startsWith("sweep ")) {
+                String[] arguments = command.split(" ");
+                int rate = Integer.parseInt(arguments[1]);
+                period = rate == 0 ? 0 : 1_000_000_000L / rate;
+                yawSpeed = Float.parseFloat(arguments[2]);
+                deadline = 0;
+                game.player.setYRot(Float.parseFloat(arguments[3]));
+                game.player.yRotO = game.player.getYRot();
+            } else if (command.startsWith("vsync ")) {
+                game.getWindow().updateVsync(Boolean.parseBoolean(command.substring(6)));
+            } else if (command.startsWith("resize ")) {
+                String[] arguments = command.split(" ");
+                org.lwjgl.glfw.GLFW.glfwSetWindowSize(game.getWindow().getWindow(), Integer.parseInt(arguments[1]), Integer.parseInt(arguments[2]));
+            } else if (command.startsWith("dump ")) {
+                Recorder.arm(command.substring(5), game.getWindow().getWidth(), game.getWindow().getHeight());
+            } else if (command.equals("focus")) {
+                game.setWindowActive(true);
+            } else if (command.equals("blur")) {
+                game.setWindowActive(false);
+            } else if (command.equals("open")) {
                 var selection = EmbeddiumVideoOptionsScreen.class.getDeclaredField("tabFrameSelectedTab");
                 selection.setAccessible(true);
                 ((AtomicReference<Component>)selection.get(null)).set(Component.literal("AuramFlow"));

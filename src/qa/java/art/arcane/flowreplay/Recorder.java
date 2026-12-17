@@ -1,0 +1,87 @@
+package art.arcane.flowreplay;
+
+import art.arcane.auramflow.FrameMeter;
+import org.lwjgl.system.MemoryUtil;
+
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.concurrent.CompletableFuture;
+
+import static org.lwjgl.opengl.GL32C.*;
+
+public final class Recorder {
+    private record Image(int texture, int width, int height, String name) {}
+    private static final ArrayList<Image> frames = new ArrayList<>();
+    private static final StringBuilder trace = new StringBuilder();
+    private static volatile String label;
+    private static long start, lastFlush;
+    private static boolean moving;
+    private static int width, height;
+
+    public static void arm(String name, int screenWidth, int screenHeight) {
+        width = screenWidth;
+        height = screenHeight;
+        label = name;
+    }
+
+    public static void before(FrameMeter.Kind kind, long id) {
+        start = System.nanoTime();
+        if (label == null) return;
+        if (kind == FrameMeter.Kind.GENERATED) moving = true;
+        if (label.startsWith("any") || moving || frames.isEmpty()) {
+            int read = glGetInteger(GL_READ_FRAMEBUFFER_BINDING);
+            int bound = glGetInteger(GL_TEXTURE_BINDING_2D);
+            int texture = glGenTextures();
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+            glReadBuffer(GL_BACK);
+            glBindTexture(GL_TEXTURE_2D, texture);
+            glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 0, 0, width, height, 0);
+            glBindTexture(GL_TEXTURE_2D, bound);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+            frames.add(new Image(texture, width, height, label + "-" + frames.size() + "-" + id + "-" + kind));
+        }
+    }
+
+    public static void after(FrameMeter.Kind kind, long id, long time, float phase) {
+        long now = System.nanoTime();
+        trace.append(now).append(',').append(kind).append(',').append(id).append(',').append(time).append(',')
+                .append(phase).append(',').append(start).append('\n');
+        if (now - lastFlush >= 500_000_000L) {
+            try {
+                Files.writeString(Path.of("flow.csv"), trace, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            } catch (Exception error) { throw new IllegalStateException(error); }
+            trace.setLength(0);
+            lastFlush = now;
+        }
+        if (frames.size() < 6) return;
+        int bound = glGetInteger(GL_TEXTURE_BINDING_2D);
+        for (Image frame : frames) {
+            glBindTexture(GL_TEXTURE_2D, frame.texture());
+            var pixels = MemoryUtil.memAlloc(frame.width() * frame.height() * 4);
+            glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+            glDeleteTextures(frame.texture());
+            CompletableFuture.runAsync(() -> {
+                try {
+                    var image = new BufferedImage(frame.width(), frame.height(), BufferedImage.TYPE_INT_RGB);
+                    for (int row = frame.height() - 1; row >= 0; row--) {
+                        for (int column = 0; column < frame.width(); column++) {
+                            image.setRGB(column, row, (pixels.get() & 255) << 16 | (pixels.get() & 255) << 8 | (pixels.get() & 255));
+                            pixels.get();
+                        }
+                    }
+                    ImageIO.write(image, "png", Path.of(frame.name() + ".png").toFile());
+                } catch (Exception error) { error.printStackTrace(); }
+                finally { MemoryUtil.memFree(pixels); }
+            });
+        }
+        glBindTexture(GL_TEXTURE_2D, bound);
+        frames.clear();
+        moving = false;
+        label = null;
+    }
+}

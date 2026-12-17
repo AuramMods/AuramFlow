@@ -1,0 +1,74 @@
+package art.arcane.auramflow.display;
+
+import art.arcane.auramflow.FrameMeter;
+import org.joml.Matrix4f;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import static art.arcane.auramflow.display.Cadence.Action.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class CadenceTest {
+    @Test void yawTakesTheShortPathAndHistoryBreaksOnCuts() {
+        assertEquals(2, View.delta(359, 1));
+        assertEquals(-2, View.delta(1, 359));
+        var projection = new Matrix4f().perspective(1.2f, 16f / 9f, 0.05f, 512);
+        var before = new View(1, 1, 359, 0, 0, 0, 0, projection);
+        var after = new View(16_000_001, 1, 1, 0, 0, 0, 0, projection);
+        assertTrue(after.turning(before));
+        assertTrue(after.sourceFromTarget(before, 0.5f).transformProject(new org.joml.Vector3f()).x > 0);
+        assertFalse(new View(2, 2, 1, 0, 0, 0, 0, projection).continuous(before));
+        assertFalse(new View(2, 1, 1, 0, 30, 0, 0, projection).continuous(before));
+        assertFalse(new View(2, 1, 90, 0, 0, 0, 0, projection).continuous(before));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {50, 60, 80, 120, 144, 240})
+    void tracksSlotsWithFreshRealPriority(int rate) {
+        var clock = new Cadence();
+        clock.configure(120);
+        int previous = -1, reals = 0, fills = 0, longest = 0;
+        for (int slot = 0; slot < 1200; slot++) {
+            long now = 1_000_000_000L + slot * clock.period();
+            int source = slot * rate / 120;
+            var action = clock.choose(now, source > previous, true, 0, 25_000_000, 2);
+            assertEquals(source > previous ? REAL : FILL, action);
+            if (action == REAL) reals++; else fills++;
+            clock.presented(now, now + 500_000, action == REAL);
+            longest = Math.max(longest, clock.streak());
+            previous = source;
+        }
+        assertEquals(10 * Math.min(rate, 120), reals);
+        assertEquals(10 * Math.max(120 - rate, 0), fills);
+        assertEquals(rate < 60 ? 2 : rate < 120 ? 1 : 0, longest);
+    }
+
+    @Test void neverBurstsOrExtrapolatesThroughStalls() {
+        var clock = new Cadence();
+        clock.configure(120);
+        long start = 4_000_000_000L;
+        clock.presented(start, start, true);
+        assertEquals(WAIT, clock.choose(start + 100_000, true, true, 0, 20_000_000, 2));
+        assertEquals(IDLE, clock.choose(start + 90_000_000, false, true, 90_000_000, 20_000_000, 2));
+        assertEquals(REAL, clock.choose(start + 90_000_000, true, true, 90_000_000, 20_000_000, 2));
+        clock.presented(start + 90_000_000, start + 91_000_000, true);
+        assertEquals(WAIT, clock.choose(start + 92_000_000, false, true, 2_000_000, 20_000_000, 2));
+        assertEquals(IDLE, clock.choose(clock.deadline(), false, false, 0, 20_000_000, 2));
+        clock.presented(clock.deadline(), clock.deadline(), false);
+        assertEquals(IDLE, clock.choose(clock.deadline(), false, true, 0, 20_000_000, 1));
+        clock.configure(90);
+        assertEquals(REAL, clock.choose(clock.deadline(), true, false, 0, 0, 0));
+    }
+
+    @Test void ignoresRepeatsAndExpiresOldSubmissions() {
+        var meter = new FrameMeter();
+        for (int frame = 0; frame < 5000; frame++) meter.swapped(frame * 10_000_000L, FrameMeter.Kind.REAL);
+        meter.swapped(50_000_000_000L, FrameMeter.Kind.GENERATED);
+        meter.swapped(50_001_000_000L, FrameMeter.Kind.REPEAT);
+        var rates = meter.rates(50_001_000_000L, 1000);
+        assertEquals(new FrameMeter.Rates(99, 1, 1), rates);
+        assertEquals(100, rates.total());
+        assertEquals(0, meter.rates(51_001_000_000L, 1000).total());
+    }
+}
