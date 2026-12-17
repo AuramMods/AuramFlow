@@ -147,7 +147,7 @@ final class Warp implements AutoCloseable {
         glActiveTexture(GL_TEXTURE5);
         glBindTexture(GL_TEXTURE_2D, refine || stationary ? refinement.texture : source.world);
         glUniform3f(movement, refine || stationary ? options.objectStrength / 100f : 0f, worldMotion ? fraction : 0,
-                stationary ? 1 : light || !options.objects && options.repair == 0 && options.history == 0 ? -1 : 0);
+                stationary ? 1 : !worldMotion || light || !options.objects && options.repair == 0 && options.history == 0 ? -1 : 0);
         glUniform4f(timing, advance, options.maxMotion, options.depthTolerance / 100f, light ? 0 : options.edge);
         glUniform4i(policy, source.surface == 0 ? 0 : options.depth ? 2 : 1, options.debug.ordinal(), options.hands ? 1 : 0, options.portals ? 1 : 0);
         glUniform4f(protection, options.reactive ? 1 : 0, options.distant ? 1 : 0, options.transparency / 100f, options.particles / 100f);

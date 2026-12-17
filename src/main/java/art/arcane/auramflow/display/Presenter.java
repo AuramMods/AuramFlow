@@ -23,7 +23,7 @@ final class Presenter implements Runnable {
     private LoadControl.Tier tier = LoadControl.Tier.FULL;
     private boolean stationary;
     private boolean sceneChanged;
-    private long probeUntil;
+    private boolean scanning;
     private Snapshot previous, current, held;
     private float lastPrediction;
     private long lastReal;
@@ -121,11 +121,8 @@ final class Presenter implements Runnable {
         long gap = continuous ? held.view.time() - current.view.time() : 0;
         clock.pair(gap, held.settings.mode, stationary, lastPrediction);
         sceneChanged = false;
-        probeUntil = 0;
-        if (stationary && clock.interpolate(0) < 0 && held.settings.debug == Settings.Debug.NORMAL) {
-            output.warp().scan(held, current);
-            probeUntil = Math.max(now, clock.deadline()) + clock.period();
-        }
+        scanning = stationary && clock.interpolate(0) < 0 && held.settings.debug == Settings.Debug.NORMAL;
+        if (scanning) output.warp().scan(held, current);
     }
 
     private void step() {
@@ -139,8 +136,7 @@ final class Presenter implements Runnable {
         }
         long now = System.nanoTime();
         long age = current == null ? 0 : now - current.submitted;
-        boolean motion = held == null && (current.animating(previous) || current.moving(previous, 1));
-        switch (clock.choose(now, held != null, motion, age)) {
+        switch (clock.choose(now, held != null, age)) {
             case IDLE -> LockSupport.park();
             case WAIT -> {
                 long remaining = clock.deadline() - now;
@@ -154,19 +150,15 @@ final class Presenter implements Runnable {
     private void presentPair(long now) {
         float fraction = clock.interpolate(now - held.submitted);
         if (fraction < 0 && pending.get() == null && held.settings.debug == Settings.Debug.NORMAL) {
-            if (probeUntil != 0) {
-                if (output.warp().scanReady()) sceneChanged = output.warp().sceneChanged();
-                else if (now < probeUntil) {
-                    LockSupport.parkNanos(300_000L);
-                    return;
-                }
-                probeUntil = 0;
+            if (scanning && output.warp().scanReady()) {
+                sceneChanged = output.warp().sceneChanged();
+                scanning = false;
             }
-            if (!stationary || sceneChanged) {
+            if (!stationary || sceneChanged || scanning) {
                 synthesize(held, current, fraction, true);
                 if (!stopping && pending.get() == null && System.nanoTime() - held.submitted < Cadence.STALL) {
                     output.renderStart = held.renderStart;
-                    output.swap(FrameMeter.Kind.GENERATED, held.id, held.submitted, fraction);
+                    output.swap(kind(held.settings, !stationary || sceneChanged), held.id, held.submitted, fraction);
                     clock.blended(fraction);
                     clock.presented(now, System.nanoTime());
                     return;
@@ -189,20 +181,16 @@ final class Presenter implements Runnable {
 
     private void predict(long now) {
         float fraction = clock.predict(now - lastReal);
-        boolean worldMotion = current.moving(previous, fraction - lastPrediction);
-        if (fraction <= lastPrediction || !worldMotion && !current.animating(previous)) {
-            LockSupport.parkNanos(clock.period());
-            return;
-        }
+        boolean worldMotion = !stationary && current.moving(previous, fraction - lastPrediction);
         if (pending.get() != null) return;
-        synthesize(current, previous, fraction, worldMotion);
+        synthesize(current, previous == null ? current : previous, fraction, worldMotion);
         if (pending.get() != null || stopping) return;
         if (System.nanoTime() - current.submitted >= Cadence.STALL) {
             FrameMeter.INSTANCE.late();
             return;
         }
         output.swap(kind(current.settings, worldMotion), current.id, current.submitted, fraction);
-        lastPrediction = fraction;
+        if (worldMotion) lastPrediction = fraction;
         clock.presented(now, System.nanoTime());
     }
 

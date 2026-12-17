@@ -23,11 +23,13 @@ abstract class MinimapMixin {
         var rates = meter.rates(System.nanoTime(), settings.sampleMillis);
         String split = "§b" + rates.generated() + "G §7/ §f" + rates.real() + "R";
         String total = rates.total() + " FPS";
+        String summary = rates.repeats() == 0 ? total + "  " + split
+                : rates.swaps() + "/s  " + split + " §7/ " + rates.repeats() + "H";
         var text = Component.literal(switch (settings.format) {
             case TOTAL -> total;
             case COMPACT -> split;
-            case SPLIT -> total + "  " + split;
-            case DETAILED -> total + "  " + split + " §7" + meter.tier();
+            case SPLIT -> summary;
+            case DETAILED -> summary + " §7" + meter.tier();
         });
         var pose = graphics.pose();
         var matrix = pose.last().pose();

@@ -33,11 +33,11 @@ def report(swaps):
     pairs = list(zip(swaps, swaps[1:]))
     intervals = [right.nanos - left.nanos for left, right in pairs]
     drops = sum(max(0, right.source - left.source - 1) for left, right in zip(real, real[1:]))
-    duplicates = sum(left.source == right.source and left.phase == right.phase for left, right in pairs)
+    duplicates = sum(right.kind != 'REPEAT' and left.source == right.source and left.phase == right.phase for left, right in pairs)
     print(f"{duration:.2f}s, source IDs {swaps[0].source}..{swaps[-1].source}, "
-          f"{(counts['REAL'] + counts['GENERATED']) / duration:.1f} FPS: "
+          f"{sum(counts.values()) / duration:.1f} swaps/s, {(counts['REAL'] + counts['GENERATED']) / duration:.1f} FPS: "
           f"{counts['GENERATED'] / duration:.1f}G / {counts['REAL'] / duration:.1f}R, "
-          f"{counts['REPEAT']} repeats, {drops} missing real IDs, {duplicates} duplicate phases")
+          f"{counts['REPEAT'] / duration:.1f}H, {drops} missing real IDs, {duplicates} duplicate phases")
     print(f"p50/95/99 ms: intervals {stats(intervals)}, "
           f"submit-to-real-swap {stats([row.nanos - row.submitted for row in real])}, "
           f"generated source age {stats([row.nanos - row.submitted for row in swaps if row.kind == 'GENERATED'])}")

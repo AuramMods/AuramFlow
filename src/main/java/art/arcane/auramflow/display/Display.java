@@ -25,10 +25,9 @@ public final class Display {
     private Presenter presenter;
     private Snapshot writing;
     private View view;
-    private long sequence, lastView, refreshAt, resumeAt;
+    private long sequence, refreshAt;
     private int refresh, target;
     private int surface, pipeline;
-    private double intervalNanos;
     private boolean failed;
     private String reason;
     private static long renderStart;
@@ -261,23 +260,7 @@ public final class Display {
             refreshAt = now + 500_000_000L;
         }
         target = settings.effectiveTarget(refresh, output.interval != 0);
-        long delta = lastView == 0 ? 0 : now - lastView;
-        lastView = now;
-        if (delta <= 0) {
-            reason = "Warm-up";
-            intervalNanos = 0;
-            return;
-        }
-        intervalNanos = intervalNanos == 0 || delta > Cadence.STALL ? Math.min(delta, Cadence.STALL)
-                : intervalNanos + 0.09 * (delta - intervalNanos);
-        double fps = 1.0e9 / intervalNanos;
         if (target <= 0) { reason = "Frame cap"; return; }
-        if (now < resumeAt && settings.debug == Settings.Debug.NORMAL) { reason = "Cooling down"; return; }
-        if (settings.debug == Settings.Debug.NORMAL && Cadence.nativeEnough(fps, target, presenter != null)) {
-            if (presenter != null) resumeAt = now + 100_000_000L;
-            reason = "At target";
-            return;
-        }
         reason = "Resize";
         var camera = game.gameRenderer.getMainCamera();
         var position = camera.getPosition();

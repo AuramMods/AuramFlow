@@ -10,6 +10,7 @@ final class Cadence {
     private long interval;
     private long carry;
     private long sceneInterval;
+    private boolean fasterNative;
     private int sceneSlot;
     private int steps;
     private float remaining;
@@ -17,19 +18,17 @@ final class Cadence {
     long deadline() { return deadline; }
     long period() { return period; }
 
-    static boolean nativeEnough(double rate, int target, boolean assisting) {
-        return rate >= target * (assisting ? .985 : .94);
-    }
-
     void pair(long gap, Settings.Mode timing, boolean stationary, float predicted) {
         steps = 0;
         sceneSlot = 0;
+        fasterNative = gap > 0 && gap < period;
         if (gap <= 0 || gap > STALL) {
             interval = sceneInterval = carry = 0;
             return;
         }
         interval = interval == 0 ? gap : (2 * interval + 3 * gap) / 5;
         sceneInterval = sceneInterval == 0 ? gap : (7 * sceneInterval + gap) / 8;
+        if (gap <= period) return;
         if (stationary) {
             sceneSlot = 1;
             return;
@@ -81,17 +80,19 @@ final class Cadence {
             deadline = 0;
             interval = sceneInterval = carry = 0;
             steps = sceneSlot = 0;
+            fasterNative = false;
         }
     }
 
-    Action choose(long now, boolean available, boolean motion, long age) {
-        if (!available && (!motion || age >= STALL)) return Action.IDLE;
+    Action choose(long now, boolean available, long age) {
+        if (!available && age >= STALL) return Action.IDLE;
+        if (available && fasterNative) return Action.REAL;
         if (now < deadline) return Action.WAIT;
         return available ? Action.REAL : Action.FILL;
     }
 
     void presented(long start, long end) {
-        long next = deadline == 0 ? start + period : deadline + period;
+        long next = deadline == 0 || start < deadline ? start + period : deadline + period;
         deadline = Math.max(next < start ? start + period : Math.max(next, start + period * 3 / 4), end);
     }
 }

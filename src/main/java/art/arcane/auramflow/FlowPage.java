@@ -104,12 +104,12 @@ final class FlowPage implements OptionStorage<Settings> {
     }
 
     private void build(OptionGUIConstructionEvent event) {
-        var enabled = toggle("enabled", "Frame generation", "Fill gaps between real renders. Mouse polling and simulation stay at their original rates.",
+        var enabled = toggle("enabled", "Frame generation", "Keep filling refreshes even when the picture is still. Turning this off saves GPU power. Mouse polling and simulation stay at their original rates.",
                 config -> config.enabled, (config, value) -> config.enabled = value, ALWAYS);
         var nativeOnly = toggle("native_only", "A/B: real only", "Compare the scene without generation. Clear this and Apply to resume with the same settings.",
                 config -> config.nativeOnly, (config, value) -> config.nativeOnly = value, enabled::getValue);
         BooleanSupplier on = () -> enabled.getValue() && !nativeOnly.getValue();
-        var meter = toggle("meter", "Minimap FPS", "G is generated world frames per second. R is real frames per second. Repeats don't count.",
+        var meter = toggle("meter", "Minimap FPS", "G = generated, R = real, H = held world image. When holds appear, /s shows all window swaps including holds. FPS counts only G + R.",
                 config -> config.meter, (config, value) -> config.meter = value, ALWAYS);
         page(event, "flow", "Overview", group("general", enabled,
                 choice("preset", "Preset", "All presets aim for the same FPS. Performance draws simpler frames. Quality waits for more detail. Balanced does a bit of both. Low latency shows new turns sooner.", Settings.Preset.class,
@@ -188,7 +188,7 @@ final class FlowPage implements OptionStorage<Settings> {
                 slider("gui_strength", "Transition strength", "Scale intermediate menu and book motion. Zero disables these layer captures.", 0, 125, "%",
                         config -> config.guiStrength, (config, value) -> config.guiStrength = value, () -> on.getAsBoolean() && (menus.getValue() || book.getValue()))),
                 group("stats",
-                        choice("format", "FPS format", "Split shows total and G/R. Compact shows just G/R. Detailed adds the current load tier.", Settings.Format.class,
+                        choice("format", "FPS format", "Split shows output, generated, real and any holds. Detailed adds GPU tier. Compact shows G/R. Total shows G + R only.", Settings.Format.class,
                                 config -> config.format, (config, value) -> config.format = value, meter::getValue, "Split", "Compact", "Total", "Detailed"),
                         choice("anchor", "FPS anchor", "Center on the original FPS position or extend the text to its left or right.", Settings.Anchor.class,
                                 config -> config.anchor, (config, value) -> config.anchor = value, meter::getValue, "Center", "Left", "Right"),

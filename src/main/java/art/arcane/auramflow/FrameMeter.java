@@ -5,6 +5,7 @@ public final class FrameMeter {
     public enum Kind { REAL, GENERATED, REPEAT }
     public record Rates(int real, int generated, int repeats) {
         public int total() { return real + generated; }
+        public int swaps() { return total() + repeats; }
     }
 
     private final long[] times = new long[4096];

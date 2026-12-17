@@ -11,12 +11,36 @@ import static art.arcane.auramflow.display.Cadence.Action.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CadenceTest {
-    @Test void cappedNativeRateCanExitAssistanceWithoutReenteringOnSmallFluctuations() {
-        assertTrue(Cadence.nativeEnough(119.5, 120, true));
-        assertTrue(Cadence.nativeEnough(59.8, 60, true));
-        assertTrue(Cadence.nativeEnough(115, 120, false));
-        assertFalse(Cadence.nativeEnough(115, 120, true));
-        assertFalse(Cadence.nativeEnough(80, 120, false));
+    @Test void fasterNativeDoesNotCapOrDelayTheNextFill() {
+        var clock = new Cadence();
+        clock.configure(120);
+        long start = 1_000_000_000L;
+        for (int frame = 0; frame < 100; frame++) {
+            clock.pair(4_000_000, Settings.Mode.INTERPOLATE, true, 0);
+            assertEquals(REAL, clock.choose(start, true, 0));
+            assertEquals(0, clock.interpolate(0));
+            clock.presented(start, start + 100_000);
+            assertEquals(start + clock.period(), clock.deadline());
+            start += 4_000_000;
+        }
+        assertEquals(WAIT, clock.choose(clock.deadline() - 1, false, 0));
+        assertEquals(FILL, clock.choose(clock.deadline(), false, clock.period()));
+    }
+
+    @ParameterizedTest @ValueSource(ints = {120, 360})
+    void fillsEvenFromOneStillFrameAndAfterACut(int refresh) {
+        var clock = new Cadence();
+        clock.configure(refresh);
+        long start = 1_000_000_000L;
+        for (int frame = 0; frame < 20; frame++) {
+            clock.pair(frame % 5 == 0 ? 0 : 50_000_000L, Settings.Mode.INTERPOLATE, true, 0);
+            for (int slot = 0; slot < refresh / 20; slot++) {
+                long age = clock.period() * slot;
+                assertEquals(slot == 0 ? REAL : FILL, clock.choose(start + age, slot == 0, age));
+                clock.presented(start + age, start + age + 200_000);
+            }
+            start = clock.deadline();
+        }
     }
 
     @Test void layerMotionNeedsContinuousContentAndWrappedHeadings() {
@@ -137,7 +161,7 @@ class CadenceTest {
         for (int slot = 0; slot < 1200; slot++) {
             long now = 1_000_000_000L + slot * clock.period();
             int source = slot * rate / 120;
-            var action = clock.choose(now, source > previous, true, 0);
+            var action = clock.choose(now, source > previous, 0);
             assertEquals(source > previous ? REAL : FILL, action);
             if (action == REAL) reals++; else fills++;
             clock.presented(now, now + 500_000);
@@ -167,7 +191,7 @@ class CadenceTest {
                     arrival += 1_000_000_000L / rates[source++ % rates.length];
                     held = true;
                 }
-                assertEquals(held ? REAL : FILL, clock.choose(now, held, true, now - submitted));
+                assertEquals(held ? REAL : FILL, clock.choose(now, held, now - submitted));
                 if (held) {
                     float phase = clock.interpolate(now - submitted);
                     if (phase < 0 && now < arrival) {
@@ -199,15 +223,15 @@ class CadenceTest {
         clock.configure(120);
         long start = 4_000_000_000L;
         clock.presented(start, start);
-        assertEquals(WAIT, clock.choose(start + 100_000, true, true, 0));
-        assertEquals(FILL, clock.choose(start + 90_000_000, false, true, 90_000_000));
-        assertEquals(IDLE, clock.choose(start + Cadence.STALL, false, true, Cadence.STALL));
-        assertEquals(REAL, clock.choose(start + Cadence.STALL, true, true, Cadence.STALL));
+        assertEquals(WAIT, clock.choose(start + 100_000, true, 0));
+        assertEquals(FILL, clock.choose(start + 90_000_000, false, 90_000_000));
+        assertEquals(IDLE, clock.choose(start + Cadence.STALL, false, Cadence.STALL));
+        assertEquals(REAL, clock.choose(start + Cadence.STALL, true, Cadence.STALL));
         clock.presented(start + 90_000_000, start + 91_000_000);
-        assertEquals(WAIT, clock.choose(start + 92_000_000, false, true, 2_000_000));
-        assertEquals(IDLE, clock.choose(clock.deadline(), false, false, 0));
+        assertEquals(WAIT, clock.choose(start + 92_000_000, false, 2_000_000));
+        assertEquals(FILL, clock.choose(clock.deadline(), false, 0));
         clock.configure(90);
-        assertEquals(REAL, clock.choose(clock.deadline(), true, false, 0));
+        assertEquals(REAL, clock.choose(clock.deadline(), true, 0));
     }
 
     @Test void ignoresRepeatsAndExpiresOldSubmissions() {
@@ -218,6 +242,7 @@ class CadenceTest {
         var rates = meter.rates(50_001_000_000L, 1000);
         assertEquals(new FrameMeter.Rates(99, 1, 1), rates);
         assertEquals(100, rates.total());
+        assertEquals(101, rates.swaps());
         assertEquals(0, meter.rates(51_001_000_000L, 1000).total());
     }
 }
