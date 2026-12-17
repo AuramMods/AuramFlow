@@ -43,19 +43,21 @@ AuramFlow now treats less than one pixel of drift as idle only when aim and eye 
 
 ## 360 FPS target with VSync off
 
-Same reduced client and physical **120 Hz** panel. These are software submissions with a manual 360 target, not proof of 360 Hz scanout. This and the full-pack table used `6a2fb17`, before the stationary timing adjustment. The moving camera path is unchanged.
+Same reduced client and physical **120 Hz** panel. These are software submissions with a manual 360 target, not proof of 360 Hz scanout. The presenter now sleeps for 65% of the remaining wait when more than a millisecond remains, then checks the deadline again. It still sleeps through the last millisecond. A single long sleep often woke late. The earlier Performance run delivered 331.9 swaps/s with a 6.07 ms p95 interval. The repeat reached 346.6 with a 4.77 ms p95. The replay limiter also changed, so these runs don't isolate the effect of the sleep change.
 
 | Pass | Produced | R | G | Total | Interval | Real latency | GPU | Late |
 | --- | ---: | ---: | ---: | ---: | --- | --- | --- | ---: |
-| Variable pan, real only | 68.3 | 68.3 | 0 | 68.3 | 13.44/23.07/27.54 | 4.68/9.40/12.84 | n/a | 0 |
-| Variable pan, Performance | 68.0 | 67.9 | 264.0 | 331.9 | 2.84/6.07/8.98 | 10.78/15.61/23.45 | 0.29/0.61/0.99 | 6 |
-| Variable pan, Balanced | 68.0 | 68.2 | 273.8 | 342.0 | 2.82/5.44/8.32 | 11.71/16.35/17.62 | 0.45/0.56/1.69 | 1 |
-| Variable pan, Quality | 67.7 | 67.7 | 275.6 | 343.4 | 2.81/5.34/8.34 | 19.93/26.99/28.74 | 0.47/0.59/0.71 | 5 |
-| Pan, Performance | 20.0 | 20.0 | 322.8 | 342.8 | 2.80/5.53/8.13 | 11.57/17.06/19.20 | 0.42/0.58/0.63 | 2 |
+| Variable pan, real only | 68.7 | 68.7 | 0 | 68.7 | 13.05/22.23/24.53 | 3.31/5.43/8.29 | n/a | 0 |
+| Variable pan, Performance | 68.7 | 68.7 | 277.8 | 346.6 | 2.81/4.77/8.08 | 9.75/12.85/15.07 | 0.26/0.59/0.67 | 2 |
+| Variable pan, Balanced | 68.7 | 68.7 | 277.5 | 346.2 | 2.80/5.07/8.33 | 11.43/14.22/15.82 | 0.43/0.53/0.99 | 1 |
+| Variable pan, Quality | 68.6 | 68.8 | 276.7 | 345.5 | 2.82/5.01/8.22 | 21.47/29.75/31.91 | 0.45/0.58/0.80 | 5 |
+| Pan, Performance | 20.0 | 20.0 | 327.1 | 347.1 | 2.79/5.37/7.85 | 11.63/16.40/18.00 | 0.34/0.60/0.62 | 2 |
+
+The 360 target edge check passed on Balanced and Quality. Performance predicted x=793.16 just before the next real edge at x=793.17, failing strict monotonicity. After resetting to Display Hz and enabling VSync, the same client delivered 120.0 swaps/s in stationary rain at 19.9R. A 15R Balanced turn showed seven distinct intermediate positions in 67.08 ms.
 
 ## Full pack with VSync
 
-612 jars including the probes, AuramCore 1.0.423 and GLA 1.0.1 reporting OpenGL 4.6.0 Metal 91.7. The first two passes requested 20 FPS in the replay. The pack did not hold that exact rate. The last three had no artificial delay and panned 0.32° per render. The pack rejected the weather command, so these are not rain measurements.
+Earlier run on `6a2fb17`, 612 jars including the probes, AuramCore 1.0.423 and GLA 1.0.1 reporting OpenGL 4.6.0 Metal 91.7. The first two passes requested 20 FPS in the replay. The pack did not hold that exact rate. The last three had no artificial delay and panned 0.32° per render. The pack rejected the weather command, so these are not rain measurements.
 
 | Pass | Produced | R | G | Total | Interval | Real latency | GPU | Late |
 | --- | ---: | ---: | ---: | ---: | --- | --- | --- | ---: |

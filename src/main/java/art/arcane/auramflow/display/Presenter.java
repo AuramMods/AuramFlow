@@ -142,7 +142,10 @@ final class Presenter implements Runnable {
         boolean motion = held == null && (current.animating(previous) || current.moving(previous, 1));
         switch (clock.choose(now, held != null, motion, age)) {
             case IDLE -> LockSupport.park();
-            case WAIT -> LockSupport.parkNanos(clock.deadline() - now);
+            case WAIT -> {
+                long remaining = clock.deadline() - now;
+                LockSupport.parkNanos(remaining > 1_000_000L ? remaining * 65 / 100 : remaining);
+            }
             case REAL -> presentPair(now);
             case FILL -> predict(now);
         }
