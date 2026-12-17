@@ -120,6 +120,48 @@ public final class Display {
         glDeleteSync(fence);
     }
 
+    public static Runnable loadingTick(Runnable tick) {
+        Display display = active;
+        return display == null ? tick : () -> display.onWindow(tick, false);
+    }
+
+    public static void splash(Runnable action) {
+        Display display = active;
+        if (display == null) {
+            action.run();
+            return;
+        }
+        display.stop();
+        display.onWindow(() -> {
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            try {
+                action.run();
+            } finally {
+                display.output.reset();
+            }
+        }, true);
+    }
+
+    private void onWindow(Runnable action, boolean sharedTexture) {
+        GLCapabilities game = GL.getCapabilities();
+        long ready = sharedTexture ? fence() : 0;
+        long done = 0;
+        try {
+            output.attach();
+            if (ready != 0) {
+                awaitGpu(ready);
+                ready = 0;
+            }
+            action.run();
+            if (sharedTexture) done = fence();
+        } finally {
+            glfwMakeContextCurrent(producer);
+            GL.setCapabilities(game);
+            if (ready != 0) glDeleteSync(ready);
+            if (done != 0) awaitGpu(done);
+        }
+    }
+
     public static int interval(int interval) {
         if (active == null) return interval;
         active.output.interval = interval;
@@ -315,12 +357,7 @@ public final class Display {
         stop();
         FrameMeter.INSTANCE.state(failed ? "Render error" : reason, 0, refresh);
         output.renderStart = renderStart;
-        GLCapabilities game = GL.getCapabilities();
-        long ready = fence();
-        long done = 0;
-        output.attach();
-        try {
-            awaitGpu(ready);
+        onWindow(() -> {
             try {
                 output.real(target.getColorTextureId(), target.viewWidth, target.viewHeight, width, height);
                 output.swap(FrameMeter.Kind.REAL, sequence, System.nanoTime(), 0);
@@ -330,12 +367,7 @@ public final class Display {
                 output.real(target.getColorTextureId(), target.viewWidth, target.viewHeight, width, height);
                 output.swap(FrameMeter.Kind.REAL, sequence, System.nanoTime(), 0);
             }
-            done = fence();
-        } finally {
-            glfwMakeContextCurrent(producer);
-            GL.setCapabilities(game);
-        }
-        awaitGpu(done);
+        }, true);
     }
 
     private void stop() {

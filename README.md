@@ -48,6 +48,22 @@ When the camera stops, a GPU pass checks for changes between two HUD-free render
 
 With AuramBliss TAA, `AURAM_FLOW_V1` enables an extra output on composite6. It reuses the retired forward buffer on the opposite side of the ping-pong pair. RG is previous UV minus current UV, B is linear eye depth, A is a class. Inspect → Materials: black invalid, green terrain, blue sky, violet distant, red entity, orange emitter, cyan translucent, pink particle, yellow hand, gray portal. Depth is logarithmic for display. Motion centers zero on gray. Without this contract, camera motion falls back to rotation and stationary blends lack material masks. Use `sweep 60 0 0 0.035` for a lateral pass in the isolated fixture.
 
+## Check Forge startup
+
+Forge creates its splash vertex arrays and framebuffer on the original window. These objects belong to that context, even when the color texture is shared. AuramFlow runs Forge's progress tick, splash paint and cleanup there, then returns to Minecraft's render context for mod work and the two overlay draws. The splash texture crosses contexts with GPU fences.
+
+To check the production jar on Java 17, build the isolated probe outside the mod:
+
+```sh
+probe=$(mktemp -d)
+exportAsm=java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED
+javac --add-exports "$exportAsm" -d "$probe/classes" tools/StartupContexts.java
+printf 'Premain-Class: StartupContexts\n' > "$probe/manifest.mf"
+jar --create --file "$probe/contexts.jar" --main-class StartupContexts --manifest "$probe/manifest.mf" -C "$probe/classes" .
+```
+
+In a disposable instance enable `earlyWindowControl=true` and `earlyWindowProvider="fmlearlywindow"` in `config/fml.toml` after fixture preparation. Add `--add-exports=java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED` and `-javaagent:/absolute/path/to/contexts.jar` to the JVM. Once the overlay closes, run `java --add-exports "$exportAsm" -jar "$probe/contexts.jar" /path/to/console.log`. Repeat with `-Dauramflow.disable=true` and append `--native` to the checker command. The checker requires both overlay draws per paint, stable context ownership through cleanup, and one context only in bypass. Do not use the probe for pacing measurements.
+
 ## Reproduce a capture
 
 For a disposable AuramBliss QA instance only, `./gradlew reobfQaJar` builds a separate `build/qa/FlowReplay-<version>.jar`. Supply both jars to the pack's hidden QA runner with separate `--mod` arguments. Once in the world, atomically rename a text file to `flow-command` in the fixture's game directory for each command, waiting for consumption and `FLOW_OK` before advancing. Try `open`, `list`, `meter=false`, `undo`, `list`, `sample=1500`, `apply`, `close`. Use the pack probe's `capture` between steps. A hidden window with no fullscreen modes cannot construct Embeddium's resolution slider; the probe reports this and opens the actual Embeddium extension pages without the vanilla pages. Do not install or release FlowReplay.

@@ -26,7 +26,11 @@ final class Output {
     Output(long window, GLCapabilities capabilities) {
         this.window = window;
         this.capabilities = capabilities;
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        reset();
+    }
+
+    void reset() {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glDisable(GL_SCISSOR_TEST);
         glDisable(GL_FRAMEBUFFER_SRGB);
         glDisable(GL_DEPTH_TEST);
