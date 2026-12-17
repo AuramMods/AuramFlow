@@ -10,6 +10,32 @@ import static art.arcane.auramflow.display.Cadence.Action.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CadenceTest {
+    @Test void delayedSamplesFollowTheActualPairAndExpire() {
+        var clock = new Cadence();
+        clock.configure(125);
+        clock.pair(20_000_000);
+        assertEquals(-0.65f, clock.interpolate(22_000_000, 0, 20_000_000, 17_000_000, 25_000_000), .0001f);
+        assertEquals(-0.25f, clock.interpolate(30_000_000, 0, 20_000_000, 17_000_000, 25_000_000));
+        assertEquals(0, clock.interpolate(40_000_000, 0, 20_000_000, 17_000_000, 25_000_000));
+        assertEquals(0, clock.interpolate(80_000_000, 0, 80_000_000, 15_000_000, 25_000_000));
+        assertEquals(0, clock.interpolate(15_000_000, 20_000_000, 20_000_000, 15_000_000, 25_000_000));
+        assertEquals(0, clock.interpolate(19_000_000, 0, 12_000_000, 16_000_000, 25_000_000));
+    }
+
+    @Test void interpolationReservesOneSlotForEveryRealArrival() {
+        var clock = new Cadence();
+        clock.configure(120);
+        int count = 0;
+        for (long now = 12_500_000; now <= 1_000_000_000; now += 12_500_000) {
+            clock.pair(12_500_000);
+            if (clock.interpolate(now, now - 12_500_000, now, 16_000_000, 25_000_000) < 0) {
+                clock.presented(now, now, false);
+                count++;
+            }
+        }
+        assertEquals(40, count);
+    }
+
     @Test void yawTakesTheShortPathAndHistoryBreaksOnCuts() {
         assertEquals(2, View.delta(359, 1));
         assertEquals(-2, View.delta(1, 359));

@@ -7,17 +7,32 @@ import static org.lwjgl.opengl.GL32C.*;
 
 final class Snapshot {
     int width, height, world, composite;
+    int surface, pipeline;
+    private int reader;
     long id, submitted, fence;
     int fps;
     Settings settings;
     View view;
 
-    void begin(RenderTarget target, View view, Settings settings, int fps) {
+    boolean follows(Snapshot before) {
+        return before != null && id == before.id + 1 && before.width == width && before.height == height
+                && pipeline == before.pipeline && settings == before.settings && view.continuous(before.view);
+    }
+
+    boolean moving(Snapshot before, float change) {
+        if (!follows(before) || settings.camera == 0) return false;
+        float scale = Math.abs(change) * settings.camera / 100f;
+        return view.pixels(before.view, scale, height) >= 0.16f
+                || surface != 0 && settings.depth && view.distance(before.view) * scale > 0.002;
+    }
+
+    void begin(RenderTarget target, View view, Settings settings, int fps, int motion, int pipeline, long id) {
         recycle();
+        this.id = id;
         this.view = view;
         this.settings = settings;
         this.fps = fps;
-        if (target.viewWidth != width || target.viewHeight != height) {
+        if (target.viewWidth != width || target.viewHeight != height || (motion == 0) != (surface == 0)) {
             close();
             width = target.viewWidth;
             height = target.viewHeight;
@@ -25,14 +40,38 @@ final class Snapshot {
             int unpack = glGetInteger(GL_PIXEL_UNPACK_BUFFER_BINDING);
             try {
                 glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-                world = allocate();
-                composite = allocate();
+                world = allocate(false);
+                composite = allocate(false);
+                if (motion != 0) {
+                    reader = glGenFramebuffers();
+                    surface = allocate(true);
+                }
             } finally {
                 glBindTexture(GL_TEXTURE_2D, texture);
                 glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpack);
             }
         }
+        this.pipeline = pipeline;
+        if (motion != 0) copySurface(motion);
         copy(target, world);
+    }
+
+    private void copySurface(int motion) {
+        int read = glGetInteger(GL_READ_FRAMEBUFFER_BINDING);
+        int bound = glGetInteger(GL_TEXTURE_BINDING_2D);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, reader);
+        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, motion, 0);
+        try {
+            if (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+                throw new IllegalStateException("Incomplete AuramBliss motion target");
+            }
+            glBindTexture(GL_TEXTURE_2D, surface);
+            glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+        } finally {
+            glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+            glBindTexture(GL_TEXTURE_2D, bound);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+        }
     }
 
     void finish(RenderTarget target, long id) {
@@ -42,14 +81,14 @@ final class Snapshot {
         submitted = System.nanoTime();
     }
 
-    private int allocate() {
+    private int allocate(boolean data) {
         int texture = glGenTextures();
         glBindTexture(GL_TEXTURE_2D, texture);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, data ? GL_NEAREST : GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, data ? GL_NEAREST : GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0L);
+        glTexImage2D(GL_TEXTURE_2D, 0, data ? GL_RGBA16F : GL_RGBA8, width, height, 0, GL_RGBA, data ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, 0L);
         if (glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH) != width) {
             glDeleteTextures(texture);
             throw new IllegalStateException("Snapshot allocation failed: " + width + "x" + height);
@@ -78,6 +117,8 @@ final class Snapshot {
         recycle();
         glDeleteTextures(world);
         glDeleteTextures(composite);
-        world = composite = width = height = 0;
+        glDeleteTextures(surface);
+        glDeleteFramebuffers(reader);
+        world = composite = width = height = surface = reader = 0;
     }
 }

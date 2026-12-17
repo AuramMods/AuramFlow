@@ -3,6 +3,8 @@ package art.arcane.auramflow;
 import com.google.common.collect.ImmutableList;
 import me.jellysquid.mods.sodium.client.gui.options.OptionGroup;
 import me.jellysquid.mods.sodium.client.gui.options.OptionImpl;
+import me.jellysquid.mods.sodium.client.gui.options.Option;
+import me.jellysquid.mods.sodium.client.gui.options.control.CyclingControl;
 import me.jellysquid.mods.sodium.client.gui.options.OptionPage;
 import me.jellysquid.mods.sodium.client.gui.options.control.SliderControl;
 import me.jellysquid.mods.sodium.client.gui.options.control.TickBoxControl;
@@ -11,11 +13,23 @@ import net.minecraft.network.chat.Component;
 import org.embeddedt.embeddium.api.OptionGUIConstructionEvent;
 import org.embeddedt.embeddium.client.gui.options.OptionIdentifier;
 
+import java.util.Arrays;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
+
 final class FlowPage implements OptionStorage<Settings> {
     private final Settings draft = Settings.current().copy();
 
     static void register(OptionGUIConstructionEvent event) {
         event.addPage(new FlowPage().build());
+    }
+
+    private <Choice extends Enum<Choice>> Option<Choice> choice(String key, String name, String tooltip, Class<Choice> type,
+            BiConsumer<Settings, Choice> setter, Function<Settings, Choice> getter, String... labels) {
+        Component[] names = Arrays.stream(labels).map(Component::literal).toArray(Component[]::new);
+        return OptionImpl.createBuilder(type, this).setId(OptionIdentifier.create(AuramFlow.ID, key, type))
+                .setName(Component.literal(name)).setTooltip(Component.literal(tooltip)).setBinding(setter, getter)
+                .setControl(option -> new CyclingControl<>(option, type, names)).build();
     }
 
     private OptionPage build() {
@@ -27,6 +41,10 @@ final class FlowPage implements OptionStorage<Settings> {
                         .setTooltip(Component.literal("Fill gaps between real world renders. Does not change tick speed or mouse polling. Disable to compare real frames only."))
                         .setBinding((config, value) -> config.enabled = value, config -> config.enabled)
                         .setControl(TickBoxControl::new).build())
+                .add(choice("mode", "Timing", "Auto predicts motion without holding a real frame. Interpolation waits for two real frames, adding up to the selected delay to world motion.", Settings.Mode.class,
+                        (config, value) -> config.mode = value, config -> config.mode, "Auto", "Predict", "Interpolate"))
+                .add(choice("debug", "Inspect", "Inspect the actual depth, backward motion, rejection, material classes or HUD mask. Normal restores the game image.", Settings.Debug.class,
+                        (config, value) -> config.debug = value, config -> config.debug, "Normal", "Depth", "Motion", "Confidence", "Materials", "Layers"))
                 .add(OptionImpl.createBuilder(Integer.class, this)
                         .setId(OptionIdentifier.create(AuramFlow.ID, "target", Integer.class))
                         .setName(Component.literal("Target FPS"))

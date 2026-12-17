@@ -24,6 +24,7 @@ public final class Display {
     private View view;
     private long sequence, lastView, refreshAt, resumeAt;
     private int refresh, target;
+    private int surface, pipeline;
     private double intervalNanos;
     private boolean failed;
 
@@ -99,9 +100,21 @@ public final class Display {
     public static void begin() {
         if (active == null) return;
         active.view = null;
+        active.surface = active.pipeline = 0;
         if (active.writing != null) {
             active.presenter.discard(active.writing);
             active.writing = null;
+        }
+    }
+
+    public static boolean available() { return active != null; }
+
+    public static void surface(int texture, int width, int height, int pipeline) {
+        if (active == null || active.view == null) return;
+        var main = Minecraft.getInstance().getMainRenderTarget();
+        if (width == main.viewWidth && height == main.viewHeight) {
+            active.surface = texture;
+            active.pipeline = pipeline;
         }
     }
 
@@ -134,9 +147,10 @@ public final class Display {
         }
         intervalNanos = intervalNanos == 0 ? delta : intervalNanos + 0.09 * (delta - intervalNanos);
         double fps = 1.0e9 / intervalNanos;
-        if (now < resumeAt) return;
-        if (target <= settings.minimum || fps < settings.minimum - (presenter == null ? 0 : 4)
-                || fps >= target * (presenter == null ? 0.94 : 1.01)) {
+        if (target <= 0) return;
+        if (now < resumeAt && settings.debug == Settings.Debug.NORMAL) return;
+        if (settings.debug == Settings.Debug.NORMAL && (target <= settings.minimum || fps < settings.minimum - (presenter == null ? 0 : 4)
+                || fps >= target * (presenter == null ? 0.94 : 1.01))) {
             if (presenter != null) resumeAt = now + 500_000_000L;
             return;
         }
@@ -165,7 +179,7 @@ public final class Display {
             return;
         }
         try {
-            writing.begin(targetBuffer, view, Settings.current(), target);
+            writing.begin(targetBuffer, view, Settings.current(), target, surface, pipeline, sequence + 1);
         } catch (RuntimeException failure) {
             presenter.discard(writing);
             writing = null;

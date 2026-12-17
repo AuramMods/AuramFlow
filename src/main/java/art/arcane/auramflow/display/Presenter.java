@@ -2,6 +2,7 @@ package art.arcane.auramflow.display;
 
 import art.arcane.auramflow.AuramFlow;
 import art.arcane.auramflow.FrameMeter;
+import art.arcane.auramflow.Settings;
 import org.lwjgl.opengl.GL;
 
 import java.util.concurrent.ArrayBlockingQueue;
@@ -18,7 +19,7 @@ final class Presenter implements Runnable {
     private final Thread thread = new Thread(this, "AuramFlow presenter");
     private final Output output;
     private final Cadence clock = new Cadence();
-    private Snapshot previous, current;
+    private Snapshot previous, current, held;
     private float lastPrediction;
     private long lastReal;
     private volatile boolean stopping;
@@ -70,6 +71,7 @@ final class Presenter implements Runnable {
                     output.release();
                     retire(previous);
                     retire(current);
+                    retire(held);
                 }
             } finally {
                 GL.setCapabilities(null);
@@ -87,32 +89,55 @@ final class Presenter implements Runnable {
         clock.configure(next != null ? next.fps : current.fps);
         long now = System.nanoTime();
         long age = current == null ? 0 : now - current.submitted;
-        boolean motion = previous != null && current.view.turning(previous.view);
-        var config = current == null ? art.arcane.auramflow.Settings.current() : current.settings;
-        var action = clock.choose(now, next != null, motion, age, config.maxAge * 1_000_000L, config.fills);
+        var config = current == null ? Settings.current() : current.settings;
+        boolean motion = current != null && config.mode != Settings.Mode.INTERPOLATE && current.moving(previous, 1);
+        var action = clock.choose(now, next != null || held != null, motion, age, config.maxAge * 1_000_000L, config.fills);
         switch (action) {
             case IDLE -> LockSupport.park();
             case WAIT -> LockSupport.parkNanos(clock.deadline() - now);
             case REAL -> {
-                if (!pending.compareAndSet(next, null)) return;
-                retire(previous);
+                if (held == null) {
+                    if (!pending.compareAndSet(next, null)) return;
+                    retire(previous);
+                    previous = null;
+                    held = next.frame;
+                    held.recycle();
+                    clock.pair(held.follows(current) ? held.submitted - current.submitted : 0);
+                    lastPrediction = -1;
+                }
+                if (config.mode == Settings.Mode.INTERPOLATE && held.follows(current) && clock.streak() < config.fills
+                        && pending.get() == null && held.fps == current.fps) {
+                    long delay = config.delay * 1_000_000L;
+                    long maxAge = config.maxAge * 1_000_000L;
+                    float fraction = clock.interpolate(now, current.submitted, held.submitted, delay, maxAge);
+                    if (fraction < 0 && fraction > lastPrediction && held.moving(current, fraction - lastPrediction)) {
+                        output.warp().draw(held, current, fraction);
+                        if (!stopping && pending.get() == null && System.nanoTime() - held.submitted < Math.min(delay, maxAge)) {
+                            output.swap(FrameMeter.Kind.GENERATED, held.id, held.submitted, fraction);
+                            lastPrediction = fraction;
+                            clock.presented(now, System.nanoTime(), false);
+                        }
+                        return;
+                    }
+                }
                 previous = current;
-                current = next.frame;
-                current.recycle();
+                current = held;
+                held = null;
                 lastPrediction = 0;
                 lastReal = now;
-                output.real(current.composite, current.width, current.height, current.width, current.height);
+                if (current.settings.debug != Settings.Debug.NORMAL) output.warp().draw(current, current.follows(previous) ? previous : current, 0);
+                else output.real(current.composite, current.width, current.height, current.width, current.height);
                 output.swap(FrameMeter.Kind.REAL, current.id, current.submitted, 0);
                 clock.presented(now, System.nanoTime(), true);
             }
             case FILL -> {
                 float fraction = Math.min(1.15f, (float)Math.min(now - lastReal, config.horizon * 1_000_000L) / (current.view.time() - previous.view.time()));
-                if (fraction <= lastPrediction + 0.01f || current.view.pixels(previous.view, fraction - lastPrediction, current.height) < 0.16f) {
+                if (fraction <= lastPrediction + 0.01f || !current.moving(previous, fraction - lastPrediction)) {
                     LockSupport.park();
                     return;
                 }
                 if (pending.get() != null) return;
-                output.warp().draw(current, current.view.sourceFromTarget(previous.view, fraction));
+                output.warp().draw(current, previous, fraction);
                 if (pending.get() != null || stopping) return;
                 if (System.nanoTime() - current.submitted > config.maxAge * 1_000_000L) {
                     LockSupport.park();

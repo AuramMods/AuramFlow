@@ -3,14 +3,92 @@ in vec2 uv;
 out vec4 color;
 uniform sampler2D world;
 uniform sampler2D composite;
+uniform sampler2D surface;
+uniform sampler2D history;
+uniform sampler2D priorSurface;
 uniform mat4 sourceFromTarget;
+uniform vec4 timing;
+uniform ivec4 policy;
+uniform vec4 protection;
+uniform vec2 weights;
+
+const vec3 classes[10] = vec3[10](vec3(0),vec3(.28,.5,.25),vec3(.2,.5,.95),vec3(.5,.28,.8),
+    vec3(1,.1,.1),vec3(1,.55,0),vec3(0,.9,.9),vec3(.95,.1,.65),vec3(1,1,.3),vec3(.6));
+
+bool inside(vec2 point) { return all(lessThan(abs(point - 0.5), vec2(0.5))); }
+float peak(vec3 value) { return max(max(value.r, value.g), value.b); }
+bool locked(float kind) {
+    return kind == 0.0 || (kind == 8.0 && policy.z != 0) || (kind == 9.0 && policy.w != 0);
+}
+vec2 displacement(vec4 field, vec2 rotation, vec2 size) {
+    if (policy.x != 2 || field.w == 2.0 || (field.w == 3.0 && protection.y == 0.0) || field.w >= 8.0) return rotation;
+    vec2 shift = field.xy * timing.x;
+    if (field.w == 6.0) shift = mix(shift, rotation, protection.z);
+    if (field.w == 7.0) shift = mix(shift, rotation, protection.w);
+    return shift * min(1.0, timing.y / max(0.0001, length(shift * size)));
+}
 
 void main() {
     vec4 position = sourceFromTarget * vec4(uv * 2.0 - 1.0, 0.0, 1.0);
-    vec2 sampleUV = position.xy / max(position.w, 0.001) * 0.5 + 0.5;
+    vec2 size = vec2(textureSize(world, 0));
+    vec2 rotation = position.xy / max(position.w, 0.001) * 0.5 + 0.5 - uv;
+    rotation *= min(1.0, timing.y / max(0.0001, length(rotation * size)));
     vec3 original = texture(world, uv).rgb;
     vec3 finalPixel = texture(composite, uv).rgb;
-    vec3 difference = abs(finalPixel - original);
-    bool overlay = max(difference.r, max(difference.g, difference.b)) > 0.001;
-    color = vec4(overlay ? finalPixel : texture(world, sampleUV).rgb, 1.0);
+    bool overlay = peak(abs(finalPixel - original)) > 0.001;
+    vec4 base = policy.x > 0 ? texture(surface, uv) : vec4(0,0,1,1);
+    vec2 sampleUV = uv + rotation;
+    float confidence = 1.0;
+    vec4 field = base;
+    if (policy.x > 0) {
+        vec4 seed = texture(surface, sampleUV);
+        sampleUV = uv + displacement(seed, rotation, size);
+        field = texture(surface, sampleUV);
+        vec2 refined = uv + displacement(field, rotation, size);
+        float error = length((refined - sampleUV) * size);
+        if (error > 0.4 || field.z > seed.z * (1.0 + timing.z)) {
+            vec4 candidate = texture(surface, refined);
+            float residual = length((refined - uv - displacement(candidate, rotation, size)) * size);
+            if (residual < error || (residual < 1.0 && candidate.z < field.z)) {
+                error = residual;
+                field = candidate;
+                sampleUV = refined;
+            }
+            confidence = 1.0 - smoothstep(0.5, 2.0 + timing.w, error);
+            if (confidence < 1.0 && weights.x > 0.0) {
+                vec2 offset = normalize(rotation * size + vec2(.0001)) * (timing.w + 1.0) / size;
+                vec4 left = texture(surface, sampleUV - offset);
+                vec4 right = texture(surface, sampleUV + offset);
+                vec2 repair = sampleUV + (left.z > right.z ? -offset : offset);
+                vec4 patchData = left.z > right.z ? left : right;
+                if (!locked(patchData.w) && patchData.z >= field.z) {
+                    sampleUV = repair;
+                    field = patchData;
+                    confidence = max(confidence, weights.x);
+                }
+            }
+        }
+        if (locked(base.w) || locked(field.w) || locked(seed.w)) confidence = 0.0;
+    }
+    vec3 result = texture(world, sampleUV).rgb;
+    if (!inside(sampleUV)) confidence = 0.0;
+    if (timing.x < 0.0 && policy.x == 2 && field.w < 8.0) {
+        vec2 prior = sampleUV + field.xy;
+        vec4 older = texture(priorSurface, prior);
+        vec3 past = texture(history, prior).rgb;
+        float depthDelta = abs(older.z - field.z) / max(.001, field.z);
+        float trust = (inside(prior) && older.w == field.w && depthDelta < timing.z) ? 1.0 : 0.0;
+        if (field.w == 5.0) trust *= 1.0 - protection.x;
+        if (field.w == 6.0) trust *= 1.0 - protection.z;
+        if (field.w == 7.0) trust *= 1.0 - protection.w;
+        trust *= 1.0 - smoothstep(.035, .18, peak(abs(past - result)));
+        result = mix(result, past, clamp(-timing.x,0.0,1.0) * weights.y * trust);
+    }
+    result = mix(original, result, confidence);
+    if (policy.y == 1) result = vec3(log2(1.0 + base.z) / 12.0);
+    if (policy.y == 2) result = vec3(.5 + base.xy * size / 48.0, .5);
+    if (policy.y == 3) result = vec3(1.0-confidence, confidence, 0.05);
+    if (policy.y == 4) result = classes[clamp(int(base.w),0,9)];
+    if (policy.y == 5) result = original * .2;
+    color = vec4(overlay ? finalPixel : result, 1.0);
 }

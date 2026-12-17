@@ -1,6 +1,5 @@
 package art.arcane.auramflow.display;
 
-import org.joml.Matrix4f;
 import org.lwjgl.system.MemoryStack;
 
 import java.io.IOException;
@@ -12,6 +11,7 @@ final class Warp implements AutoCloseable {
     private final int program;
     private final int array;
     private final int transform;
+    private final int timing, policy, protection, weights;
 
     Warp() {
         program = glCreateProgram();
@@ -23,7 +23,14 @@ final class Warp implements AutoCloseable {
             glUseProgram(program);
             glUniform1i(glGetUniformLocation(program, "world"), 0);
             glUniform1i(glGetUniformLocation(program, "composite"), 1);
+            glUniform1i(glGetUniformLocation(program, "surface"), 2);
+            glUniform1i(glGetUniformLocation(program, "history"), 3);
+            glUniform1i(glGetUniformLocation(program, "priorSurface"), 4);
             transform = glGetUniformLocation(program, "sourceFromTarget");
+            timing = glGetUniformLocation(program, "timing");
+            policy = glGetUniformLocation(program, "policy");
+            protection = glGetUniformLocation(program, "protection");
+            weights = glGetUniformLocation(program, "weights");
             array = glGenVertexArrays();
         } catch (RuntimeException failure) {
             glDeleteProgram(program);
@@ -46,7 +53,10 @@ final class Warp implements AutoCloseable {
         }
     }
 
-    void draw(Snapshot source, Matrix4f reprojection) {
+    void draw(Snapshot source, Snapshot before, float fraction) {
+        var options = source.settings;
+        float advance = fraction * options.camera / 100f;
+        var reprojection = source.view.sourceFromTarget(before.view, advance);
         glViewport(0, 0, source.width, source.height);
         glUseProgram(program);
         glBindVertexArray(array);
@@ -54,6 +64,16 @@ final class Warp implements AutoCloseable {
         glBindTexture(GL_TEXTURE_2D, source.world);
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, source.composite);
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, source.surface != 0 ? source.surface : source.world);
+        glActiveTexture(GL_TEXTURE3);
+        glBindTexture(GL_TEXTURE_2D, before.world);
+        glActiveTexture(GL_TEXTURE4);
+        glBindTexture(GL_TEXTURE_2D, before.surface != 0 ? before.surface : before.world);
+        glUniform4f(timing, advance, options.maxMotion, options.depthTolerance / 100f, options.edge);
+        glUniform4i(policy, source.surface == 0 ? 0 : options.depth ? 2 : 1, options.debug.ordinal(), options.hands ? 1 : 0, options.portals ? 1 : 0);
+        glUniform4f(protection, options.reactive ? 1 : 0, options.distant ? 1 : 0, options.transparency / 100f, options.particles / 100f);
+        glUniform2f(weights, options.repair / 100f, options.history / 100f);
         try (var stack = MemoryStack.stackPush()) {
             glUniformMatrix4fv(transform, false, reprojection.get(stack.mallocFloat(16)));
         }

@@ -11,6 +11,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
 public final class Settings {
+    public enum Mode { AUTO, PREDICT, INTERPOLATE }
+    public enum Debug { NORMAL, DEPTH, MOTION, CONFIDENCE, MATERIAL, LAYERS }
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path FILE = FMLPaths.CONFIGDIR.get().resolve("auramflow.json");
     private static volatile Settings active = load();
@@ -21,6 +23,22 @@ public final class Settings {
     public int fills = 2;
     public int maxAge = 25;
     public int horizon = 18;
+    public Mode mode = Mode.AUTO;
+    public Debug debug = Debug.NORMAL;
+    public int delay = 16;
+    public int maxMotion = 96;
+    public int camera = 100;
+    public int depthTolerance = 12;
+    public int repair = 75;
+    public int history = 80;
+    public int edge = 1;
+    public boolean depth = true;
+    public boolean reactive = true;
+    public boolean hands = true;
+    public boolean portals = true;
+    public boolean distant = true;
+    public int transparency = 70;
+    public int particles = 75;
     public boolean meter = true;
     public int sampleMillis = 1000;
 
@@ -37,11 +55,22 @@ public final class Settings {
         try (var input = Files.newBufferedReader(FILE)) {
             Settings settings = JSON.fromJson(input, Settings.class);
             if (settings != null) {
+                if (settings.mode == null) settings.mode = Mode.AUTO;
+                if (settings.debug == null) settings.debug = Debug.NORMAL;
                 settings.target = Math.max(30, Math.min(240, settings.target));
                 settings.minimum = Math.max(15, Math.min(90, settings.minimum));
                 settings.fills = Math.max(1, Math.min(4, settings.fills));
                 settings.maxAge = Math.max(5, Math.min(60, settings.maxAge));
                 settings.horizon = Math.max(1, Math.min(50, settings.horizon));
+                settings.delay = Math.max(4, Math.min(40, settings.delay));
+                settings.maxMotion = Math.max(4, Math.min(256, settings.maxMotion));
+                settings.camera = Math.max(0, Math.min(125, settings.camera));
+                settings.depthTolerance = Math.max(1, Math.min(50, settings.depthTolerance));
+                settings.repair = Math.max(0, Math.min(100, settings.repair));
+                settings.history = Math.max(0, Math.min(100, settings.history));
+                settings.edge = Math.max(0, Math.min(5, settings.edge));
+                settings.transparency = Math.max(0, Math.min(100, settings.transparency));
+                settings.particles = Math.max(0, Math.min(100, settings.particles));
                 settings.sampleMillis = Math.max(250, Math.min(3000, Math.round(settings.sampleMillis / 250f) * 250));
                 return settings;
             }

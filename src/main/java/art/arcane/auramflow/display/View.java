@@ -23,6 +23,11 @@ record View(long time, int scene, float yaw, float pitch, double east, double up
         return (float)(Math.toRadians(Math.hypot(delta(before.yaw, yaw), pitch - before.pitch)) * projection.m11() * height * 0.5 * fraction);
     }
 
+    double distance(View before) {
+        double dx = east - before.east, dy = up - before.up, dz = south - before.south;
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
     Matrix4f sourceFromTarget(View before, float fraction) {
         float radians = (float)(Math.PI / 180);
         float predictedPitch = pitch + clamp((pitch - before.pitch) * fraction);

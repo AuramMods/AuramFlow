@@ -23,7 +23,7 @@ public final class Replay {
     private final Path request = Path.of("flow-command");
     private long next;
     private long period, deadline;
-    private float yawSpeed;
+    private float yawSpeed, strafe;
 
     public Replay() {
         MinecraftForge.EVENT_BUS.addListener(this::tick);
@@ -43,6 +43,12 @@ public final class Replay {
             player.setYRot(player.getYRot() + yawSpeed);
             player.yRotO = player.getYRot();
         }
+        if (strafe != 0) {
+            player.setPos(player.getX() + strafe, player.getY(), player.getZ());
+            player.xo = player.getX();
+            player.xOld = player.getX();
+            if (Math.abs(player.getX() - 3.5) > 4) strafe = -strafe;
+        }
     }
 
     private void tick(TickEvent.ClientTickEvent event) {
@@ -58,6 +64,7 @@ public final class Replay {
                 int rate = Integer.parseInt(arguments[1]);
                 period = rate == 0 ? 0 : 1_000_000_000L / rate;
                 yawSpeed = Float.parseFloat(arguments[2]);
+                strafe = arguments.length == 5 ? Float.parseFloat(arguments[4]) : 0;
                 deadline = 0;
                 game.player.setYRot(Float.parseFloat(arguments[3]));
                 game.player.yRotO = game.player.getYRot();
