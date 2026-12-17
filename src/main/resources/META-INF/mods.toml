@@ -1,0 +1,24 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="auramflow"
+version="${file.jarVersion}"
+displayName="AuramFlow"
+displayTest="IGNORE_ALL_VERSION"
+description='''Adaptive frame presentation for AuramBliss and the Auram HUD.'''
+
+[[dependencies.auramflow]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.20.2)"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.auramflow]]
+modId="embeddium"
+mandatory=true
+versionRange="[0.3.31,)"
+ordering="AFTER"
+side="CLIENT"

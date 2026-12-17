@@ -1,0 +1,36 @@
+package art.arcane.auramflow;
+
+public final class FrameMeter {
+    public static final FrameMeter INSTANCE = new FrameMeter();
+    public enum Kind { REAL, GENERATED, REPEAT }
+    public record Rates(int real, int generated, int repeats) {
+        public int total() { return real + generated; }
+    }
+
+    private final long[] times = new long[4096];
+    private final Kind[] kinds = new Kind[times.length];
+    private int cursor;
+    private int size;
+
+    public synchronized void swapped(long now, Kind kind) {
+        times[cursor] = now;
+        kinds[cursor] = kind;
+        cursor = (cursor + 1) % times.length;
+        size = Math.min(size + 1, times.length);
+    }
+
+    public synchronized Rates rates(long now, int windowMillis) {
+        int real = 0, generated = 0, repeats = 0;
+        for (int offset = 1; offset <= size; offset++) {
+            int index = (cursor + times.length - offset) % times.length;
+            if (now - times[index] >= windowMillis * 1_000_000L) break;
+            switch (kinds[index]) {
+                case REAL -> real++;
+                case GENERATED -> generated++;
+                case REPEAT -> repeats++;
+            }
+        }
+        float factor = 1000f / windowMillis;
+        return new Rates(Math.round(real * factor), Math.round(generated * factor), Math.round(repeats * factor));
+    }
+}

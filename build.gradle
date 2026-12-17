@@ -1,0 +1,55 @@
+buildscript {
+    repositories {
+        maven { url = 'https://maven.minecraftforge.net' }
+        maven { url = 'https://repo.spongepowered.org/repository/maven-public/' }
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'net.minecraftforge.gradle:ForgeGradle:6.0.54'
+        classpath 'org.spongepowered:mixingradle:0.7.38'
+    }
+}
+
+apply plugin: 'java'
+apply plugin: 'net.minecraftforge.gradle'
+apply plugin: 'org.spongepowered.mixin'
+
+group = 'art.arcane.auramflow'
+version = modVersion
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+minecraft.mappings channel: 'official', version: '1.20.1'
+
+def modDir = providers.gradleProperty('auramMods').orElse(providers.environmentVariable('AURAM_MODS'))
+        .orElse("${System.getProperty('user.home')}/Library/Application Support/PrismLauncher/instances/Auram/minecraft/mods")
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://repo.spongepowered.org/repository/maven-public/' }
+}
+
+dependencies {
+    minecraft 'net.minecraftforge:forge:1.20.1-47.4.10'
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+    compileOnly files("${modDir.get()}/embeddium-0.3.31+mc1.20.1.jar")
+}
+
+mixin {
+    add sourceSets.main, 'auramflow.refmap.json'
+    config 'auramflow.mixins.json'
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+jar {
+    manifest.attributes 'Implementation-Version': project.version, 'MixinConfigs': 'auramflow.mixins.json'
+    finalizedBy 'reobfJar'
+}
+
+sourceSets {
+    qa { compileClasspath += sourceSets.main.compileClasspath }
+}
+tasks.register('qaJar', Jar) {
+    archiveBaseName = 'FlowReplay'
+    destinationDirectory = layout.buildDirectory.dir('qa')
+    from sourceSets.qa.output
+}
+reobf { qaJar {} }
