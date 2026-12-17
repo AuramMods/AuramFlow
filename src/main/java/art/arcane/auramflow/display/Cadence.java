@@ -9,6 +9,8 @@ final class Cadence {
     private long deadline;
     private long interval;
     private long carry;
+    private long sceneInterval;
+    private int sceneSlot;
     private int steps;
     private float remaining;
 
@@ -21,29 +23,45 @@ final class Cadence {
 
     void pair(long gap, Settings.Mode timing, boolean stationary, float predicted) {
         steps = 0;
+        sceneSlot = 0;
         if (gap <= 0 || gap > STALL) {
-            interval = carry = 0;
+            interval = sceneInterval = carry = 0;
             return;
         }
         interval = interval == 0 ? gap : (2 * interval + 3 * gap) / 5;
+        sceneInterval = sceneInterval == 0 ? gap : (7 * sceneInterval + gap) / 8;
+        if (stationary) {
+            sceneSlot = 1;
+            return;
+        }
         int slots = (int)((gap + carry) / period);
         carry = (gap + carry) % period;
-        remaining = stationary ? 1 : 1 - predicted;
+        remaining = 1 - predicted;
         if (slots < 2 || remaining <= .02f) return;
-        steps = stationary ? slots - 1 : switch (timing) {
+        steps = switch (timing) {
             case PREDICT -> 0;
             case AUTO -> slots >= 3 ? 1 : 0;
             case INTERPOLATE -> Math.min(slots - 1, (int)(25_000_000L / period));
         };
-        if (!stationary) steps = Math.min(steps, Math.max(0, Math.round(remaining * slots) - 1));
+        steps = Math.min(steps, Math.max(0, Math.round(remaining * slots) - 1));
     }
 
     float interpolate(long age) {
-        if (steps == 0 || age >= STALL || age + period > interval + period / 2) return 0;
+        if (age >= STALL) return 0;
+        if (sceneSlot != 0) {
+            if (age >= 2 * sceneInterval) return 0;
+            float phase = (float)(sceneSlot * period) / Math.max(2 * period, sceneInterval);
+            return phase <= .85f ? phase - 1 : -.15f / (1 + (phase - .85f) / .15f);
+        }
+        if (steps == 0 || age + period > interval + period / 2) return 0;
         return -remaining * steps / (steps + 1);
     }
 
     void blended(float fraction) {
+        if (sceneSlot != 0) {
+            sceneSlot++;
+            return;
+        }
         remaining = -fraction;
         steps--;
     }
@@ -61,8 +79,8 @@ final class Cadence {
         if (nextPeriod != period) {
             period = nextPeriod;
             deadline = 0;
-            interval = carry = 0;
-            steps = 0;
+            interval = sceneInterval = carry = 0;
+            steps = sceneSlot = 0;
         }
     }
 

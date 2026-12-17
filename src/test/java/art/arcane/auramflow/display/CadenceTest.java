@@ -68,7 +68,30 @@ class CadenceTest {
             assertEquals((slot - 5) / 6f, phase, .0001f);
             clock.blended(phase);
         }
-        assertEquals(0, clock.interpolate(5 * clock.period()));
+        assertTrue(clock.interpolate(5 * clock.period()) > -1f / 6);
+        assertEquals(0, clock.interpolate(Cadence.STALL));
+    }
+
+    @Test void shortStationaryGapDoesNotLeaveTheNextLongGapEmpty() {
+        var clock = new Cadence();
+        clock.configure(120);
+        clock.pair(50_000_000, Settings.Mode.PREDICT, true, 0);
+        for (int cycle = 0; cycle < 10; cycle++) {
+            clock.pair(10_000_000, Settings.Mode.PREDICT, true, 0);
+            float previous = -1;
+            for (int slot = 0; slot < 11; slot++) {
+                float phase = clock.interpolate(slot * clock.period());
+                assertTrue(phase > previous && phase < 0);
+                clock.blended(phase);
+                previous = phase;
+            }
+            assertEquals(0, clock.interpolate(125_000_000));
+            clock.pair(90_000_000, Settings.Mode.PREDICT, true, 0);
+        }
+        clock.pair(0, Settings.Mode.PREDICT, true, 0);
+        assertEquals(0, clock.interpolate(0));
+        clock.pair(50_000_000, Settings.Mode.PREDICT, false, 0);
+        assertEquals(0, clock.interpolate(0));
     }
 
     @Test void interpolationReservesOneSlotForEveryRealArrival() {
