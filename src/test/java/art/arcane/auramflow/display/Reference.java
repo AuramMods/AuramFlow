@@ -73,6 +73,9 @@ public final class Reference {
                 suite.run("reverse", 55, 360, 120);
                 suite.run("interrupted", 60, 360, 108);
                 suite.run("portal", 20, 120, 42);
+                suite.run("rain", 60, 360, 72);
+                suite.run("snow", 20, 120, 48);
+                suite.run("rush", 60, 360, 72);
             }
         } finally {
             glfwDestroyWindow(window);
@@ -84,6 +87,7 @@ public final class Reference {
         double seconds = (time - START) * 1e-9;
         return switch (scene) {
             case "spin" -> (float)(1000 * seconds);
+            case "rush" -> (float)(330 * seconds - 30);
             case "reverse" -> (float)(400 * (.15 - Math.abs(.15 - seconds)));
             case "mixed", "interrupted", "portal" -> (float)(95 * seconds - 15);
             default -> 0;
@@ -97,9 +101,10 @@ public final class Reference {
         double seconds = (time - START) * 1e-9;
         double angle = yaw(scene, time), prior = yaw(scene, previous);
         double focal = projection.m11() * height * .5;
-        boolean mixed = scene.equals("mixed");
+        boolean mixed = scene.equals("mixed") || scene.equals("rush");
+        boolean rain = scene.equals("rain"), snow = scene.equals("snow");
         boolean entity = mixed || scene.equals("entity");
-        boolean weather = mixed || scene.equals("weather");
+        boolean weather = mixed || scene.equals("weather") || rain || snow;
         boolean hands = mixed || scene.equals("hand");
         boolean portal = mixed || scene.equals("portal");
         for (int column = 0; column < width; column++) {
@@ -134,8 +139,9 @@ public final class Reference {
                     depth = 2;
                     rgb = 0x969696;
                 }
+                double fall = snow ? 72 : 360;
                 if (weather && up < 132 && (east % 34 + 34) % 34 < 5 &&
-                        ((up + 360 * seconds + Math.floor(east / 34) * 13) % 42 + 42) % 42 < 14) {
+                        ((up + fall * seconds + Math.floor(east / 34) * 13) % 42 + 42) % 42 < (snow ? 5 : 14)) {
                     kind = 7;
                     depth = 1;
                     rgb = 0x24e5de;
@@ -153,6 +159,11 @@ public final class Reference {
                     motion.put(index + 1, (float)(((row + .5) / height - .5) * (scale - 1)));
                     motion.put(index + 2, depth);
                     motion.put(index + 3, kind);
+                    if (kind == 7 && (rain || snow)) {
+                        motion.put(index, 0);
+                        motion.put(index + 1, (float)(fall / 180));
+                        motion.put(index + 3, rain ? 10 : 11);
+                    }
                 }
             }
         }
@@ -173,11 +184,12 @@ public final class Reference {
         paint(scene, time, previous, true);
         if (!timing) latest.put(0, overlay, 0, overlay.capacity());
         frame.id = ++serial;
-        frame.hands = scene.equals("hand") || scene.equals("mixed") ? new Snapshot.Hands(1, 0) : null;
+        boolean mixed = scene.equals("mixed") || scene.equals("rush");
+        frame.hands = scene.equals("hand") || mixed ? new Snapshot.Hands(1, 0) : null;
         float heading = yaw(scene, time);
         frame.view = new View(time, 1, heading, 0, heading, 0, 0, 0, 0, projection);
         frame.tracks.reset(frame.view);
-        if (!variant.equals("optical") && (scene.equals("entity") || scene.equals("mixed"))) {
+        if (!variant.equals("optical") && (scene.equals("entity") || mixed)) {
             double focal = projection.m11() * 90;
             double east = (160 - 127.5 - (time - START) * 380e-9) * 6 / focal;
             frame.tracks.add(new Tracks.Body(42, new java.util.UUID(0,42), east, -13.5 * 6 / focal, 6,

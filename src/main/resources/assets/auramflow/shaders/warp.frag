@@ -12,6 +12,7 @@ uniform sampler2D surface;
 uniform sampler2D history;
 uniform sampler2D priorSurface;
 uniform sampler2D flow;
+uniform sampler2D drift;
 uniform sampler2D under;
 uniform sampler2D over;
 uniform vec4 region;
@@ -25,13 +26,13 @@ uniform ivec4 policy;
 uniform vec4 protection;
 uniform vec2 weights;
 
-const vec3 classes[10] = vec3[10](vec3(0),vec3(.28,.5,.25),vec3(.2,.5,.95),vec3(.5,.28,.8),
-    vec3(1,.1,.1),vec3(1,.55,0),vec3(0,.9,.9),vec3(.95,.1,.65),vec3(1,1,.3),vec3(.6));
+const vec3 classes[12] = vec3[12](vec3(0),vec3(.28,.5,.25),vec3(.2,.5,.95),vec3(.5,.28,.8),
+    vec3(1,.1,.1),vec3(1,.55,0),vec3(0,.9,.9),vec3(.95,.1,.65),vec3(1,1,.3),vec3(.6),vec3(.1,.65,1),vec3(1));
 
 bool inside(vec2 point) { return all(lessThan(abs(point - 0.5), vec2(0.5))); }
 float peak(vec3 value) { return max(max(value.r, value.g), value.b); }
 bool locked(float kind) {
-    return kind >= 8.0;
+    return kind == 8.0 || kind == 9.0;
 }
 bool protectedEdge(vec2 point) {
     return locked(textureOffset(surface, point, ivec2(-2,-2)).w)
@@ -44,7 +45,7 @@ vec2 priorPoint(vec2 point) {
     return prior.xy / max(.001,prior.w) * .5 + .5;
 }
 vec2 displacement(vec4 field, vec2 point, vec2 rotation, vec2 size) {
-    if (policy.x != 2 || timing.x == 0.0 || field.w == 0.0 || field.w == 2.0 || (field.w == 3.0 && protection.y == 0.0) || field.w == 8.0) return rotation;
+    if (policy.x != 2 || timing.x == 0.0 || field.w == 0.0 || field.w == 2.0 || (field.w == 3.0 && protection.y == 0.0) || field.w == 8.0 || field.w >= 10.0) return rotation;
     vec2 shift = (point + field.xy - priorPoint(point)) * timing.x;
     if (field.w == 6.0) shift *= 1.0 - protection.z;
     if (field.w == 7.0) shift *= 1.0 - protection.w;
@@ -153,6 +154,36 @@ vec3 portalSample(vec4 base, vec4 seed, vec2 rotation, vec2 size, vec3 original)
     return texture(world,point).rgb;
 }
 
+bool particleSample(vec2 point, vec4 field, vec2 size, out vec3 result) {
+    vec4 path = texture(drift,point);
+    if (path.w == 0.0 || field.w == 0.0 || (field.w > 3.0 && field.w != path.w) || field.z < path.z * .85) return false;
+    vec2 shift = path.xy * movement.y * movement.x;
+    vec2 moved = point + shift;
+    vec4 source = texture(surface,moved);
+    if (inside(moved) && source.w == path.w && abs(source.z - path.z) < .3 * path.z) {
+        result = texture(world,moved).rgb;
+        return true;
+    }
+    if (field.w != path.w || length(shift * size) < .5) return false;
+    vec2 prior = field.w == 7.0 ? point + field.xy : priorPoint(point);
+    vec4 past = texture(priorSurface,prior);
+    if (inside(prior) && past.w >= 1.0 && past.w <= 3.0 && past.z >= field.z * .9) {
+        result = texture(history,prior).rgb;
+        return true;
+    }
+    vec2 across = normalize(vec2(-shift.y,shift.x) * size.yx) / size;
+    for (int step = 1; step <= 8; step *= 2) {
+        vec2 probe = point + across * float(step);
+        vec4 sampleField = texture(surface,probe);
+        if (inside(probe) && sampleField.w >= 1.0 && sampleField.w <= 3.0 && sampleField.z >= field.z * .9) {
+            result = texture(world,probe).rgb;
+            return true;
+        }
+        across = -across;
+    }
+    return false;
+}
+
 void main() {
     vec4 position = sourceFromTarget * vec4(uv * 2.0 - 1.0, 0.0, 1.0);
     vec2 size = vec2(textureSize(world, 0));
@@ -193,7 +224,7 @@ void main() {
     }
     float confidence = 1.0;
     vec4 field = base;
-    if (policy.x > 0 && movement.z <= 0.0) {
+    if (policy.x > 0 && movement.z <= 0.0 && timing.x != 0.0) {
         vec4 seed = texture(surface, sampleUV);
         sampleUV = uv + displacement(seed, sampleUV, rotation, size);
         field = texture(surface, sampleUV);
@@ -223,7 +254,16 @@ void main() {
         }
         if (locked(base.w) || locked(field.w) || locked(seed.w)) confidence = 0.0;
     }
+    if (movement.z == 0.0 && timing.x == 0.0 && policy.x > 0) {
+        field = texture(surface,sampleUV);
+        if (locked(base.w) || locked(field.w)) confidence = 0.0;
+    }
     vec2 residual = vec2(0);
+    vec3 particle;
+    if (movement.x > 0.0 && confidence > 0.0 && policy.y == 0 && particleSample(sampleUV,field,size,particle)) {
+        color = vec4(compose(size,particle,original,finalPixel),1.0);
+        return;
+    }
     if (movement.x > 0.0 && confidence > 0.0 && field.w > 0.0 && field.w <= 4.0) {
         vec4 matchData = texture(flow,sampleUV);
         bool entity = matchData.w > 0.0;
@@ -250,7 +290,7 @@ void main() {
         }
     }
     vec3 result = texture(world, sampleUV).rgb;
-    if (!inside(sampleUV) || (policy.x > 0 && confidence > 0.0
+    if (!inside(sampleUV) || (policy.x > 0 && confidence > 0.0 && timing.w > 0.0
             && (protectedEdge(sampleUV) || protectedEdge(uv)))) confidence = 0.0;
     if (movement.y < 0.0 && movement.z <= 0.0 && policy.x == 2 && field.w > 0.0 && field.w < 8.0) {
         vec2 prior = sampleUV + field.xy + residual;
@@ -268,7 +308,7 @@ void main() {
     if (policy.y == 1) result = vec3(log2(1.0 + base.z) / 12.0);
     if (policy.y == 2) result = vec3(.5 + base.xy * size / 48.0, .5);
     if (policy.y == 3) result = vec3(1.0-confidence, confidence, 0.05);
-    if (policy.y == 4) result = classes[clamp(int(base.w),0,9)];
+    if (policy.y == 4) result = classes[clamp(int(base.w),0,11)];
     if (policy.y == 5) result = original * .2;
     if (policy.y == 6) result = dot(residual,residual) > 0.0 ? vec3(.5 + residual * size / 24.0,1.0) : original * .16;
     color = vec4(compose(size, result, original, finalPixel), 1.0);

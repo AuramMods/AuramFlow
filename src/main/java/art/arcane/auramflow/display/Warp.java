@@ -23,6 +23,7 @@ final class Warp implements AutoCloseable {
     Warp() {
         program = link("warp.vert", "warp.frag");
         glUniform1i(glGetUniformLocation(program, "columns"), 8);
+        glUniform1i(glGetUniformLocation(program, "drift"), 9);
         glUniform1i(glGetUniformLocation(program, "flow"), 5);
         glUniform1i(glGetUniformLocation(program, "under"), 6);
         glUniform1i(glGetUniformLocation(program, "over"), 7);
@@ -157,6 +158,8 @@ final class Warp implements AutoCloseable {
         glUseProgram(program);
         layer(source, before, fraction, turn);
         boolean refine = fieldId == source.id && (worldMotion || options.debug == Settings.Debug.OBJECTS);
+        glActiveTexture(GL_TEXTURE9);
+        glBindTexture(GL_TEXTURE_2D, refine ? refinement.drift : source.world);
         glActiveTexture(GL_TEXTURE5);
         glBindTexture(GL_TEXTURE_2D, refine ? refinement.texture : source.world);
         glUniform3f(movement, refine ? options.objectStrength / 100f : 0f, worldMotion ? fraction : 0,

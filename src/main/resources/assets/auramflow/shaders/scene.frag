@@ -2,6 +2,7 @@
 in vec2 uv;
 out vec4 motion;
 uniform sampler2D world, composite, history, surface, priorSurface, flow;
+uniform sampler2D drift;
 uniform ivec4 policy;
 
 void main() {
@@ -14,6 +15,7 @@ void main() {
     bool hand = policy.y != 0 && (field.w == 8.0) != (past.w == 8.0);
     float confidence = policy.z != 0 ? texture(flow,point).w : 0.0;
     bool object = (confidence > 0.0 && field.w == 4.0) || (confidence < 0.0 && field.w == 1.0);
-    if (!(hand || object) || all(lessThan(abs(current-texture(history,point).rgb),vec3(.015)))) discard;
+    bool particle = policy.z != 0 && (field.w == 7.0 || field.w >= 10.0) && texture(drift,point).w == field.w;
+    if (!(hand || object || particle) || all(lessThan(abs(current-texture(history,point).rgb),vec3(.015)))) discard;
     motion = vec4(0);
 }

@@ -9,6 +9,9 @@ final class Refinement implements AutoCloseable {
     private final int validate = Warp.link("validate.frag");
     private final int consensus = Warp.link("consensus.frag");
     private final int scene = Warp.link("scene.frag");
+    private final int particles = Warp.link("particles.frag");
+    private final int spread = Warp.link("spread.vert", "spread.frag");
+    private final int sampling = glGetUniformLocation(particles, "sampling");
     private final int bodies = Warp.link("bodies.vert", "bodies.frag");
     private final int bounds = glGetUniformLocation(bodies, "bounds[0]");
     private final int vectors = glGetUniformLocation(bodies, "vectors[0]");
@@ -23,13 +26,15 @@ final class Refinement implements AutoCloseable {
     private final int coarse = glGenTextures(), medium = glGenTextures();
     private final int backward = glGenTextures(), verified = glGenTextures();
     final int texture = glGenTextures();
+    int drift;
     private int width, height, spacing;
     private int fallback;
 
     Refinement() {
-        for (int pass : new int[]{scene, program, validate, consensus}) {
+        for (int pass : new int[]{scene, program, validate, consensus, spread}) {
             glUseProgram(pass);
             glUniform1i(glGetUniformLocation(pass, "flow"), 5);
+            glUniform1i(glGetUniformLocation(pass, "drift"), 9);
         }
     }
 
@@ -50,8 +55,27 @@ final class Refinement implements AutoCloseable {
                 allocate(verified, spacing);
                 allocate(texture, spacing);
             }
-            if (match && !light) solve(source, before);
-            if (match) match = bodies(source, before, light) || !light;
+            glActiveTexture(GL_TEXTURE9);
+            glBindTexture(GL_TEXTURE_2D, fallback);
+            if (match) {
+                if (!light) solve(source, before);
+                bodies(source, before, light);
+                output(verified, spacing, 0);
+                glUseProgram(particles);
+                glUniform3f(sampling, spacing, (source.view.time() - before.view.time()) * 1e-9f, light ? 0 : 1);
+                glDrawArrays(GL_TRIANGLES, 0, 3);
+                if (!light) {
+                    output(backward, spacing, verified);
+                    try (var stack = MemoryStack.stackPush()) {
+                        glClearBufferfv(GL_COLOR, 0, stack.floats(0, 0, 0, 0));
+                    }
+                    glUseProgram(spread);
+                    glDrawArrays(GL_TRIANGLES, 0, 6 * ((width + spacing - 1) / spacing) * ((height + spacing - 1) / spacing));
+                }
+                drift = light ? verified : backward;
+                glActiveTexture(GL_TEXTURE9);
+                glBindTexture(GL_TEXTURE_2D, drift);
+            }
             if (stationary) {
                 output(medium, 8, match ? texture : source.world);
                 glUseProgram(scene);
@@ -68,19 +92,18 @@ final class Refinement implements AutoCloseable {
         }
     }
 
-    private boolean bodies(Snapshot source, Snapshot before, boolean light) {
+    private void bodies(Snapshot source, Snapshot before, boolean light) {
         try (var stack = MemoryStack.stackPush()) {
             var rectangles = stack.mallocFloat(Tracks.LIMIT * 4);
             var motion = stack.mallocFloat(Tracks.LIMIT * 4);
             int count = source.tracks.batch(before.tracks, source.view, width, height, source.settings.maxMotion, rectangles, motion);
-            if (count == 0) return false;
             output(texture, spacing, 0);
             if (light) glClearBufferfv(GL_COLOR, 0, stack.floats(0, 0, 0, 0));
+            if (count == 0) return;
             glUseProgram(bodies);
             glUniform4fv(bounds, rectangles.flip());
             glUniform4fv(vectors, motion.flip());
             glDrawArraysInstanced(GL_TRIANGLES, 0, 6, count);
-            return true;
         }
     }
 
@@ -149,6 +172,6 @@ final class Refinement implements AutoCloseable {
         glDeleteQueries(matches);
         glDeleteFramebuffers(target);
         for (int handle : new int[]{coarse, medium, backward, verified, texture}) glDeleteTextures(handle);
-        for (int pass : new int[]{bodies, consensus, validate, scene, program}) glDeleteProgram(pass);
+        for (int pass : new int[]{particles, spread, bodies, consensus, validate, scene, program}) glDeleteProgram(pass);
     }
 }

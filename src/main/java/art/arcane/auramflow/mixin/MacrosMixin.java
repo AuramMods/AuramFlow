@@ -16,6 +16,7 @@ abstract class MacrosMixin {
             at = @At("HEAD"), argsOnly = true, ordinal = 0)
     private static ImmutableList<StringPair> auramflow$export(ImmutableList<StringPair> macros) {
         if (!Display.available() || macros.stream().anyMatch(pair -> pair.key().equals("AURAM_FLOW_V1"))) return macros;
-        return ImmutableList.<StringPair>builder().addAll(macros).add(new StringPair("AURAM_FLOW_V1", "1")).build();
+        return ImmutableList.<StringPair>builder().addAll(macros).add(new StringPair("AURAM_FLOW_V1", "1"))
+                .add(new StringPair("AURAM_FLOW_WEATHER", "1")).build();
     }
 }
