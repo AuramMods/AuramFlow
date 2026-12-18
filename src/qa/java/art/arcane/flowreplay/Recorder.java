@@ -16,12 +16,11 @@ import java.util.concurrent.CompletableFuture;
 import static org.lwjgl.opengl.GL32C.*;
 
 public final class Recorder {
-    public static boolean suppressAim;
     private record Image(int texture, int width, int height, String name) {}
     private static final ArrayList<Image> frames = new ArrayList<>();
     private static final StringBuilder trace = new StringBuilder();
     private static volatile String label;
-    private static long start, lastFlush;
+    private static long start, lastFlush, lastSource = Long.MIN_VALUE;
     private static boolean moving;
     private static String sequence;
     private static int width, height;
@@ -79,7 +78,7 @@ public final class Recorder {
             sequence = request;
         }
         if (!request.startsWith("any") && !request.startsWith("span") && !request.startsWith("ui") && !moving) {
-            if (kind == FrameMeter.Kind.REAL) {
+            if (id != lastSource) {
                 if (!frames.isEmpty()) glDeleteTextures(frames.remove(0).texture);
             } else {
                 if (frames.isEmpty()) return;
@@ -106,6 +105,7 @@ public final class Recorder {
 
     public static void after(FrameMeter.Kind kind, long id, long time, float phase) {
         long now = System.nanoTime();
+        lastSource = id;
         trace.append(now).append(',').append(kind).append(',').append(id).append(',').append(time).append(',')
                 .append(phase).append(',').append(start).append('\n');
         if (now - lastFlush >= 500_000_000L) {

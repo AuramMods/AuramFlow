@@ -27,7 +27,7 @@ public final class Display {
     private Presenter presenter;
     private Snapshot writing;
     private GpuTimer captureTimer, compositeTimer;
-    private View view, aimSource;
+    private View view;
     private long sequence, refreshAt;
     private int refresh, target;
     private int surface, pipeline;
@@ -245,26 +245,6 @@ public final class Display {
         if (active != null) active.sample(Minecraft.getInstance(), projection);
     }
 
-    public static void mouseTurn(Minecraft game) {
-        if (active == null || active.presenter == null || active.aimSource == null) return;
-        if (!canAim(game) || !game.mouseHandler.isMouseGrabbed() || active.aimSource.scene() != System.identityHashCode(game.level)) {
-            releaseMouse();
-            return;
-        }
-        var presenter = active.presenter;
-        presenter.look = View.Look.processed(active.aimSource, System.nanoTime(), game.player.getYRot(), game.player.getXRot(), presenter.look);
-    }
-
-    private static boolean canAim(Minecraft game) {
-        return game.player != null && game.screen == null && game.getOverlay() == null && !game.isPaused()
-                && game.isWindowActive() && game.getCameraEntity() == game.player && game.options.getCameraType().isFirstPerson()
-                && !game.gameRenderer.getMainCamera().isDetached();
-    }
-
-    public static void releaseMouse() {
-        if (active != null && active.presenter != null) active.presenter.look = null;
-    }
-
     private void sample(Minecraft game, Matrix4f projection) {
         Settings settings = Settings.current();
         if (!settings.enabled) {
@@ -293,8 +273,6 @@ public final class Display {
         view = new View(now, System.identityHashCode(game.level), camera.getYRot(), camera.getXRot(),
                 subject == null ? camera.getYRot() : subject.getYRot(), subject == null ? camera.getXRot() : subject.getXRot(),
                 position.x, position.y, position.z, new Matrix4f(projection));
-        aimSource = canAim(game) ? view : null;
-        if (aimSource == null) releaseMouse();
     }
 
     public static void world(float partial) {
@@ -380,11 +358,7 @@ public final class Display {
                 try { writing.finish(target, sequence); }
                 finally { if (compositeTimer != null) compositeTimer.end(); }
                 writing.captureCpu += System.nanoTime() - start;
-                FrameMeter.INSTANCE.state(surface != 0 ? switch (writing.settings.mode) {
-                    case AUTO -> "Auto";
-                    case PREDICT -> "Predict";
-                    case INTERPOLATE -> "Blend";
-                } : "Rotation", writing.fps, refresh);
+                FrameMeter.INSTANCE.state(surface != 0 ? "Interpolate" : "Rotation", writing.fps, refresh);
                 presenter.submit(writing);
                 writing = null;
                 return;
@@ -411,7 +385,6 @@ public final class Display {
     }
 
     private void stop() {
-        aimSource = null;
         if (presenter == null) return;
         presenter.discard(writing);
         writing = null;

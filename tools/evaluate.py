@@ -20,7 +20,7 @@ def section(swaps, diagnostics, hz):
     if not intervals or min(intervals) <= 0:
         raise ValueError('Missing or out-of-order swap timestamps')
     seconds = sum(intervals) / 1e9
-    counts = Counter(row.kind for row in swaps[1:])
+    counts = Counter(right.delivery(left) for left, right in pairs)
     gaps = sum(max(0, int(delta * hz / 1e9 + .5) - 1) for delta in intervals)
     slots = max(len(intervals) + gaps, round(seconds * hz))
     useful = (len(intervals) - counts['REPEAT']) / slots

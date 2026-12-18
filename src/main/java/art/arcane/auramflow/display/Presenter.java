@@ -28,9 +28,8 @@ final class Presenter implements Runnable {
     private Snapshot checking;
     private long deferred, discarded, waitNanos;
     private long pairGpu, drawGpu, blitGpu;
-    volatile View.Look look;
     private final Trajectory trajectory = new Trajectory();
-    private float lastPrediction;
+    private float lastPhase;
     private volatile boolean stopping;
     volatile boolean failed;
 
@@ -81,9 +80,9 @@ final class Presenter implements Runnable {
         FrameMeter.INSTANCE.load(tier.name(), elapsed);
     }
 
-    private void synthesize(Snapshot source, Snapshot before, float fraction, boolean worldMotion, View.Turn preview) {
+    private void synthesize(Snapshot source, Snapshot before, float fraction, boolean worldMotion, View.Turn turn) {
         output.timer.begin();
-        try { output.warp().draw(source, before, fraction, worldMotion, preview); }
+        try { output.warp().draw(source, before, fraction, worldMotion, turn); }
         finally { output.timer.end(); }
     }
 
@@ -112,18 +111,13 @@ final class Presenter implements Runnable {
     }
 
     private void collect() {
-        for (int attempt = 0; attempt < 2; attempt++) {
-            if (checking == null) checking = pending.getAndSet(null);
-            if (checking == null || !checking.completed()) return;
-            if (held != null) {
-                FrameMeter.INSTANCE.drop();
-                discard(held);
-            }
-            held = checking;
-            checking = null;
-            clock.configure(held.fps);
-            clock.pair(held.compatible(current) ? held.view.time() - current.view.time() : 0);
-        }
+        if (held != null) return;
+        if (checking == null) checking = pending.getAndSet(null);
+        if (checking == null || !checking.completed()) return;
+        held = checking;
+        checking = null;
+        clock.configure(held.fps);
+        clock.pair(held.compatible(current) ? held.view.time() - current.view.time() : 0);
     }
 
     private void rest(long nanos) {
@@ -155,15 +149,15 @@ final class Presenter implements Runnable {
         current = held;
         held = null;
         boolean continuous = current.compatible(previous);
-        trajectory.pair(current.view, continuous ? previous.view : null, current.submitted, clock.period(), current.settings.mode);
         stationary = continuous && (!current.moving(previous, 1) || current.view.idleSway(previous.view, current.height));
         sceneChanged = false;
         scanning = stationary && current.follows(previous) && current.settings.debug == Settings.Debug.NORMAL;
     }
 
     private void present(long now) {
-        boolean fresh = held != null;
-        long target = clock.target(now, fresh);
+        long target = clock.target(now, held != null);
+        boolean fresh = held != null && (!held.compatible(current) || trajectory.finished(current.view, target)
+                || held.view.time() - current.view.time() <= clock.period());
         if (checking != null) deferred++;
         if (fresh) advance();
         measure(now);
@@ -178,12 +172,10 @@ final class Presenter implements Runnable {
                 else output.warp().prepare(current, before);
             } finally { output.reconstruction.end(); }
         } else if (fresh) scanning = false;
-        View.Look input = look;
         long sampled = System.nanoTime();
-        View.Turn preview = input == null || !normal ? null : input.preview(current.view, before.view, Math.max(sampled, target), 100);
-        var motion = trajectory.evaluate(current.view, before.view, target, stationary && preview == null ? 0 : 100, preview, nativeFrame);
+        var motion = trajectory.evaluate(current.view, before.view, target, current.ready, clock.period(), stationary);
         float phase = motion.phase();
-        View.Turn turn = motion.applied();
+        View.Turn turn = motion.turn();
         if (scanning && output.warp().scanReady()) {
             sceneChanged = output.warp().sceneChanged();
             scanning = false;
@@ -193,14 +185,15 @@ final class Presenter implements Runnable {
                 && current.view.distance(before.view) > .00015;
         boolean scene = stationary && phase != 0 && (sceneChanged || scanning || phase < 0 && settings.portals);
         boolean warp = offset || translated && phase != 0 || scene;
-        boolean changed = offset && motion.rotated() || (translated || scene && sceneChanged) && (fresh || phase != lastPrediction);
-        if (fresh && !warp && normal) {
+        boolean changed = motion.rotated() || (translated || sceneChanged) && (fresh || phase != lastPhase);
+        boolean blit = normal && !warp && (phase == 0 || !current.animating(before));
+        if (blit) {
             output.blit.begin();
             try { output.real(current.composite, current.width, current.height, current.width, current.height); }
             finally { output.blit.end(); }
         } else synthesize(current, before, phase, warp, turn);
-        FrameMeter.Kind kind = normal && warp && changed ? FrameMeter.Kind.GENERATED
-                : fresh && !warp ? FrameMeter.Kind.REAL : FrameMeter.Kind.REPEAT;
+        FrameMeter.Kind kind = fresh && !warp ? FrameMeter.Kind.REAL
+                : normal && changed ? FrameMeter.Kind.GENERATED : FrameMeter.Kind.REPEAT;
         output.renderStart = current.renderStart;
         long finished = System.nanoTime();
         if (!clock.pacedSwap() && target > finished) {
@@ -217,17 +210,17 @@ final class Presenter implements Runnable {
         if (FrameMeter.INSTANCE.recording()) {
             var view = current.view;
             FrameMeter.INSTANCE.motion(new FrameMeter.Motion(view.time(), motion.time(), view.yaw(), view.pitch(),
-                    motion.requested().yaw(), motion.requested().pitch(), turn.yaw(), turn.pitch(),
-                    view.projection().m00(), view.projection().m11(), sampled, preview == null ? 0 : input.time()));
+                    turn.yaw(), turn.pitch(), turn.yaw(), turn.pitch(),
+                    view.projection().m00(), view.projection().m11(), sampled, 0));
             FrameMeter.INSTANCE.timing(new FrameMeter.Timing(target, now, finished, swap, current.ready,
                     current.captureCpu, current.copyCost, pairGpu, drawGpu, blitGpu, waitNanos + swap - finished,
                     deferred, discarded, clock.misses(), clock.lead(), load.reason(now)));
         }
         output.swap(kind, current.id, current.submitted, phase, screenshots.take(), current.width, current.height);
-        lastPrediction = phase;
+        lastPhase = phase;
         long returned = System.nanoTime();
         waitNanos = 0;
-        long cost = finished - now + (fresh && !warp && normal ? output.blit.last() : output.timer.last()) + (fresh ? pairGpu : 0);
+        long cost = finished - now + (blit ? output.blit.last() : output.timer.last()) + (fresh ? pairGpu : 0);
         clock.completed(target, now, swap, returned, cost, output.interval != 0);
         if (returned - target > clock.period() / 2) {
             FrameMeter.INSTANCE.late();

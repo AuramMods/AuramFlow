@@ -4,33 +4,37 @@ Run from AuramFlow with JDK 17, a desktop GL context, the pack dependencies used
 
 ```sh
 results=$(mktemp -d)
-./gradlew reference --args="$results/smoke direct AUTO quick 320"
+./gradlew reference --args="$results/smoke direct quick 320"
 python3 tools/reference.py "$results/smoke"
 for variant in direct off optical light clamp hold; do
-  ./gradlew reference --args="$results/$variant $variant AUTO full 640 6"
+  ./gradlew reference --args="$results/$variant $variant full 640 6"
 done
 python3 tools/reference.py "$results"/{direct,off,optical,light,clamp,hold}
 for variant in direct light off; do
-  ./gradlew reference --args="$results/cost-$variant $variant AUTO timing 1280 6"
+  ./gradlew reference --args="$results/cost-$variant $variant timing 1280 6"
 done
 python3 tools/reference.py "$results"/cost-*
 ```
 
-Use a separate directory per run. `quick` runs four scenes. `full` adds a mixed scene at three refresh rates, a reversal, a source interruption and a portal fixture. Allow about 600 MiB per full 320-wide run. `timing` skips readbacks and truth, uses the same GL shaders and reports available asynchronous GPU samples, not panel cadence. Repeat at a common width and compare medians; the first pair can include shader initialization. Specify a final spacing argument, for example `... timing 1280 4`, for the search density experiment. Use `PREDICT`, `AUTO`, `INTERPOLATE` respectively for zero, up to one refresh, or up to one source gap (50 ms maximum) of intentional delay. Compare variants at the same mode. The signed deadline minus sample is in `bufferMs`; the simulated submit lag is zero. These measurements exclude real rendering, the desktop compositor and input latency.
+Use a separate directory per run. `quick` runs four scenes. `full` adds a mixed scene at three refresh rates, a reversal, a source interruption and a portal fixture. Allow about 600 MiB per full 320-wide run. `timing` skips image readbacks and truth, uses the same GL shaders and reports available asynchronous GPU samples, not panel cadence. Repeat at a common width and compare medians; the first pair can include shader initialization. Specify a final spacing argument, for example `... timing 1280 4`, for the search density experiment. All variants share the interpolation clock. `bufferMs` measures deadline minus sample time, generally one source interval. The simulated submit lag is zero. These measurements exclude real rendering, the desktop compositor and input latency.
 
 The CPU fixture evaluates a fixed perspective, camera and analytic materials at explicit nanosecond times. There is no random state, TAA, simulation tick, exposure adaptation, shader clock or mouse input. Only the two latest real snapshots reach `Trajectory`, `Warp`, surface matching, hand reconstruction and composition. At 60→360, source times fall on every sixth reference tick. The harness renders the separate answer at the *requested* time after synthesis. A second image is the latest real frame. The answer's material labels live in its alpha channel, never in the solver. This grades the estimator and shader under known inputs, not the presenter, query readiness, actual game materials or gameplay. Use the isolated game runs alongside it. `off` disables object and hand estimation, `light` selects the low-cost shader path, `hold` deliberately freezes each source, `clamp` reproduces the old 15.94° pre-phase restriction, not the entire historical release. To compare the old search, run this same fixture at its introduction commit.
 
-`optical` omits entity transform hints while keeping image matching. The full run also tests rain, snow and a 330°/s pan with moving foregrounds. Allow about 3 GiB per 640-wide variant. Repeat `direct` at width 1280 and compare `PREDICT` and `INTERPOLATE` at width 640 with the same spacing. For the previous single-direction search use commit `4d7e2f3`, width 320, and compare only common fixtures.
+`optical` omits entity transform hints while keeping image matching. The full run also tests rain, snow and a 330°/s pan with moving foregrounds. Allow about 3 GiB per 640-wide variant. Repeat `direct` at width 1280. For the previous single-direction search use commit `4d7e2f3`, width 320, and compare only common fixtures.
 
-Before scoring scenes, `quick` and `full` run a turn regression on both the full and light shaders. A smooth two-axis gradient turns 10° left and right with 3° of opposing pitch and no other view to fill the edges. The test checks that the center moves and adjacent pixels remain continuous across the frame. It catches the tilted seam from copying the unrotated image into exposed regions. It does not measure how accurately the shader reconstructs unseen content.
+Before scoring scenes, `quick` and `full` run two regressions on both the full and light shaders. A two-axis gradient turns 10° left and right with 3° of opposing pitch and no other view to fill the edges. The center must move without a discontinuity. A second fixture labels the two real views with different colors and a coordinate ramp. At ±6° and ±78° it checks the projected sample, recovery of exposed pixels and continuity across the overlap, including skipped source IDs. Neither test measures reconstruction of unseen content.
 
 ## Denominators and exclusions
 
 - Every output gets a CSV row. Score spatial errors on all intended times more than 1 ns from both real inputs. RGB MAE is normalized to 0–1. `boundary` measures class edges, `exposed` the newly visible ordinary background previously covered by another class, `portal` the union of source and reference portal, and `hud` an opaque crosshair. Each `Loss` is one minus silhouette IoU; `Trail` counts predicted-only pixels divided by union. Empty regions have no measurement. Each metric includes its count, median, p95, p99 and maximum in `scores.json`. The PNG is the worst combined MAE and silhouette-loss slot, ordered latest real / synthesized / truth.
-- Score consecutive displayed intervals including source changes. Match the analytic blue edge at row 82% from bottom within ±46° and 0.36 focal lengths. Exclude expected travel below 0.75 px. `eligible` counts remaining pairs of positions. `uncovered` counts those outside the source frustum (66° horizontal, 1% vertical guard, perspective adjusted) at either end; their measurable errors are separate. `missed` counts remaining untrackable pairs. The denominator for `step` is eligible minus uncovered minus missed. `handoff` is the subset crossing source IDs. Error is absolute actual-minus-expected travel divided by absolute projected travel. A repeat moves ≤0.2 px; a reversal moves >0.2 px opposite truth. Do not infer low-speed accuracy from an empty denominator. Inspect `pose`, the angular error in degrees, separately from image error.
+- Score consecutive displayed intervals including source changes. Match the analytic blue edge at row 82% from bottom within ±46° and 0.36 focal lengths. Exclude expected travel below 0.75 px. `eligible` counts remaining pairs of positions. `uncovered` counts those outside both real view frusta (66° horizontal, 1% vertical guard, perspective adjusted) at either end; their measurable errors are separate. `missed` counts remaining untrackable pairs. The denominator for `step` is eligible minus uncovered minus missed. `handoff` is the subset crossing source IDs. Error is absolute actual-minus-expected travel divided by absolute projected travel. A repeat moves ≤0.2 px; a reversal moves >0.2 px opposite truth. Do not infer low-speed accuracy from an empty denominator. Inspect `pose`, the angular error in degrees, separately from image error.
 - The full fixture cycles 45, 72, 90, 53 and 67 real FPS. `interrupted` omits 83.33 ms of arrivals. `reverse` changes angular direction without warning. Motion after an unobserved reversal or outside a source's field of view is uncertain. Keep the errors rather than scoring against the predicted pose.
 
-For an isolated in-game input control, use FlowReplay at 20 real FPS, 120 target, `fov 110`, `freeze true`, `dump anyhold`, `aim false`, `flick 80 spancontrol`, `aim true`, `flick -80 spanreverse`, `flick 80 spanlate`, `flick -80 none`, `freeze false` during a 10-second recording. The first run suppresses only the mod's mouse notification. Minecraft processes both inputs normally. Run `python3 tools/aim.py <disposable-root>` to compare processed input against the first feasible late sample, new source and back-buffer differences. The forced render pause is 85 ms. Image readbacks perturb timing; use the `none` case for a timing-only proxy. For a spin use `pan 20 1000 -8`, `dump spanfast` and `python3 tools/turns.py <disposable-root>/minecraft spanfast` with the effective FOV and pitch. Multiple walls or a portal in the crop can confuse the single-edge tracker. Review all images.
+For an isolated in-game input control, use FlowReplay at 20 real FPS, 120 target, `fov 110`, `freeze true`, `dump anyhold`, `freeze false`, `flick 80 spancontrol`, `flick -80 spanreverse`, `flick 80 spanlate`, `flick -80 none` during a 10-second recording. `python3 tools/aim.py <disposable-root>` checks the 350 ms after each flick for movement before a new render, overshoot outside the real camera range, reversals and the largest angular step. The forced render pause is 85 ms. Image readbacks perturb timing; use `none` for a timing-only proxy. For a spin use `pan 20 1000 -8`, `dump spanfast` and `python3 tools/turns.py <disposable-root>/minecraft spanfast` with the effective FOV and pitch. Multiple walls or a portal in the crop can confuse the single-edge tracker. Review all images.
+
+`screenshot spin` invokes the same save path as F2 and independently captures six window back buffers before swap. The screenshot checker requires an exact RGB match at the same size. With generation disabled, expect Minecraft's normal screenshot instead, not necessarily a match to the next swap.
+
+For the [1.0.7 camera and F2 regression](QA-1.0.7.md), use `tools/camera.replay` instead of `tools/compare.replay` in the isolated run below. Replace `spin` in the screenshot check with `slow slow2 slow3 fast fast2 fast3 variable restored`.
 
 ## Isolated game replay
 
@@ -61,6 +65,7 @@ In a second terminal here set `out` to the printed path. Start the controller on
 python3 tools/replay.py "$out/game" tools/compare.replay
 python3 tools/evaluate.py "$out/game"
 python3 tools/aim.py "$out/game"
+python3 tools/screenshots.py "$out/game/minecraft" spin
 python3 tools/turns.py "$out/game/minecraft" spanfast spanfast2 spanfast3 spanfast4 --pitch 5
 ```
 

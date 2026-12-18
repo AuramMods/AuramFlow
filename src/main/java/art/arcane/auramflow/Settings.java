@@ -11,7 +11,6 @@ import java.nio.file.StandardCopyOption;
 import java.util.Map;
 
 public final class Settings {
-    public enum Mode { AUTO, PREDICT, INTERPOLATE }
     public enum Debug { NORMAL, DEPTH, MOTION, CONFIDENCE, MATERIAL, LAYERS, OBJECTS }
     private static final Gson JSON = new Gson();
     private record Preferences(Boolean enabled, boolean nativeOnly) {}
@@ -22,7 +21,6 @@ public final class Settings {
     }
 
     public final boolean enabled;
-    public Mode mode = Mode.AUTO;
     public Debug debug = Debug.NORMAL;
     public boolean objects = true, hands = true, portals = true;
     public int target, spacing;

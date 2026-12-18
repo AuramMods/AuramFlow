@@ -19,7 +19,6 @@ class SettingsTest {
         var settings = Settings.load(file);
         assertTrue(settings.enabled);
         assertTrue(settings.hands && settings.objects);
-        assertEquals(Settings.Mode.AUTO, settings.mode);
         assertEquals(Settings.Debug.NORMAL, settings.debug);
         assertEquals(6, settings.sampleStep(1920, 1080));
         assertEquals(360, settings.effectiveTarget(360, false));

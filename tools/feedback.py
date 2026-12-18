@@ -19,7 +19,8 @@ def report(path, start, end):
     paths = Counter((row["path"], row["tier"], row["target"]) for row in rows[1:])
     config = data["settings"]
     print(f"{path.name}: {data['device']} {data['driver']} {data['width']}x{data['height']} "
-          f"refresh={first['refresh']} cap={data['cap']} vsync={data['vsync']} {config.get('preset', '')} {config['mode']}")
+          f"refresh={first['refresh']} cap={data['cap']} vsync={data['vsync']} "
+          f"{config.get('mode', 'interpolation' if config.get('enabled') else 'off')}")
     actual = [row for previous, row in zip(rows, rows[1:]) if previous['source'] != row['source']]
     real = len(actual) / seconds
     generated = sum(previous['source'] == row['source'] and row['kind'] == 'GENERATED'

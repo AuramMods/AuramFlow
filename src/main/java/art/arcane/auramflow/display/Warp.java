@@ -112,7 +112,7 @@ final class Warp implements AutoCloseable {
 
     private void layer(Snapshot source, Snapshot before, float fraction, View.Turn turn) {
         Layer layer = source.layer;
-        boolean rotate = turn != null && turn.yaw() != 0 && layer.pose != null && layer.pose.type() == Layer.Type.MAP;
+        boolean rotate = turn.yaw() != 0 && layer.pose != null && layer.pose.type() == Layer.Type.MAP;
         boolean moving = rotate || source.animating(before) && fraction != 0;
         glActiveTexture(GL_TEXTURE6);
         glBindTexture(GL_TEXTURE_2D, moving ? layer.under : source.world);
@@ -138,9 +138,8 @@ final class Warp implements AutoCloseable {
                 book ? current.opacity() : (float)Math.cos(radians), (float)Math.sin(radians));
     }
 
-    void draw(Snapshot source, Snapshot before, float fraction, boolean worldMotion, View.Turn preview) {
+    void draw(Snapshot source, Snapshot before, float fraction, boolean worldMotion, View.Turn turn) {
         var options = source.settings;
-        View.Turn turn = preview == null ? source.view.turn(before.view, fraction) : preview;
         boolean stationary = worldMotion && source.id == sceneId && Math.abs(turn.yaw()) + Math.abs(turn.pitch()) < .001f;
         float advance = worldMotion && source.follows(before) && source.view.distance(before.view) > .00001
                 ? fraction : 0;
@@ -165,11 +164,11 @@ final class Warp implements AutoCloseable {
         glUniform4f(timing, advance, Settings.residualLimit(source.height), Refinement.DEPTH_TOLERANCE, light ? 0 : options.edge);
         glUniform4i(policy, source.surface == 0 ? 0 : source.follows(before) ? 2 : 1, options.debug.ordinal(), groups,
                 options.portals && source.follows(before) && before.surface != 0 ? 1 : 0);
-        glUniform4f(protection, 1, 1, .7f, .75f);
+        glUniform4f(protection, 1, before.surface != 0 ? 1 : 0, .7f, .75f);
         glUniform2f(weights, light || !options.repair ? 0 : .75f, options.repair ? .8f : 0);
         try (var stack = MemoryStack.stackPush()) {
             glUniformMatrix4fv(transform, false, reprojection.get(stack.mallocFloat(16)));
-            glUniformMatrix4fv(priorTransform, false, before.view.sourceFromTarget(source.view, -1).get(stack.mallocFloat(16)));
+            glUniformMatrix4fv(priorTransform, false, before.view.fromView(source.view).get(stack.mallocFloat(16)));
         }
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }

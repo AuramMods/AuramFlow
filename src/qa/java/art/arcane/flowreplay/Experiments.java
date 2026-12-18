@@ -32,12 +32,8 @@ final class Experiments {
         applied.putAll(pending);
         var settings = new Settings(Settings.current().enabled);
         switch (applied.getOrDefault("preset", "BALANCED")) {
-            case "PERFORMANCE" -> {
-                settings.mode = Settings.Mode.PREDICT;
-                settings.objects = settings.repair = false;
-            }
+            case "PERFORMANCE" -> settings.objects = settings.repair = false;
             case "QUALITY" -> {
-                settings.mode = Settings.Mode.INTERPOLATE;
                 settings.spacing = 4;
                 settings.passes = 3;
                 settings.edge = 2;

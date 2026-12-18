@@ -112,7 +112,7 @@ final class Refinement implements AutoCloseable {
     private void solve(Snapshot source, Snapshot before) {
         var options = source.settings;
         try (var stack = MemoryStack.stackPush()) {
-            var matrix = source.view.sourceFromTarget(before.view, -1).get(stack.mallocFloat(16));
+            var matrix = source.view.fromView(before.view).get(stack.mallocFloat(16));
             glUseProgram(program);
             glUniformMatrix4fv(reverse, false, matrix);
             glUniform4f(search, 12, options.passes, CONFIDENCE, DEPTH_TOLERANCE);

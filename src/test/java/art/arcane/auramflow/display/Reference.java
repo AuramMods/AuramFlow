@@ -32,9 +32,8 @@ public final class Reference {
     private Reference(String[] arguments) throws IOException {
         directory = Files.createDirectories(Path.of(arguments[0]));
         variant = arguments[1];
-        settings.mode = Settings.Mode.valueOf(arguments[2]);
-        timing = arguments[3].equals("timing");
-        width = Integer.parseInt(arguments[4]);
+        timing = arguments[2].equals("timing");
+        width = Integer.parseInt(arguments[3]);
         height = width * 9 / 16;
         image = BufferUtils.createByteBuffer(width * height * 4).order(java.nio.ByteOrder.BIG_ENDIAN);
         overlay = BufferUtils.createByteBuffer(image.capacity()).order(java.nio.ByteOrder.BIG_ENDIAN);
@@ -44,7 +43,7 @@ public final class Reference {
         projection = new Matrix4f().perspective((float)Math.toRadians(110), (float)width / height, .05f, 512);
         settings.objects = !variant.equals("off");
         settings.hands = !variant.equals("off");
-        if (arguments.length > 5) settings.spacing = Integer.parseInt(arguments[5]);
+        if (arguments.length > 4) settings.spacing = Integer.parseInt(arguments[4]);
     }
 
     public static void main(String[] arguments) throws IOException {
@@ -64,12 +63,15 @@ public final class Reference {
             glfwMakeContextCurrent(window);
             GL.createCapabilities();
             System.out.println(glGetString(GL_RENDERER) + " " + glGetString(GL_VERSION));
-            if (!suite.timing) suite.checkTurnEdges();
+            if (!suite.timing) {
+                suite.checkTurnEdges();
+                suite.checkPairCoverage();
+            }
             suite.run("spin", 20, 120, 48);
             suite.run("entity", 60, 360, 72);
             suite.run("weather", 60, 360, 72);
             suite.run("hand", 20, 120, 48);
-            if (!arguments[3].equals("quick")) {
+            if (!arguments[2].equals("quick")) {
                 for (int rate : new int[]{120, 240, 360}) suite.run("mixed", 0, rate, rate / 2);
                 suite.run("reverse", 55, 360, 120);
                 suite.run("interrupted", 60, 360, 108);
@@ -241,6 +243,59 @@ public final class Reference {
 
     private int unsigned(int index) { return Byte.toUnsignedInt(pixels.get(index)); }
 
+    private void checkPairCoverage() {
+        var current = frame();
+        var before = frame();
+        try (var warp = new Warp()) {
+            current.id = 4;
+            before.id = 1;
+            current.view = viewAt(START, 0);
+            for (var frame : new Snapshot[]{before, current}) {
+                for (int index = 0; index < image.capacity(); index += 4) {
+                    int ramp = index / 4 % width * 255 / width;
+                    image.putInt(index, (ramp << 24) | (frame == before ? 0xffff : 0xff));
+                }
+                overlay.put(0, image, 0, image.capacity());
+                upload(frame);
+            }
+            for (boolean light : new boolean[]{true, false}) {
+                warp.light(light);
+                for (float yaw : new float[]{-78, -6, 6, 78}) {
+                    before.view = viewAt(START - 50_000_000, yaw);
+                    warp.draw(current, before, -.5f, true, current.view.turn(before.view, -.5f));
+                    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                    int recovered = 0, overlap = 0;
+                    for (int column = 0; column < width; column++) {
+                        double bearing = Math.atan((2.0 * (column + .5) / width - 1) / projection.m00());
+                        double angle = bearing + Math.toRadians(yaw * .5);
+                        double horizontal = Math.tan(angle) * projection.m00();
+                        boolean older = Math.cos(angle) <= 0 || Math.abs(horizontal) > 1;
+                        double other = Math.tan(bearing - Math.toRadians(yaw * .5)) * projection.m00();
+                        int index = (height / 2 * width + column) * 4;
+                        int blue = unsigned(index + 2);
+                        if (older) recovered++;
+                        if (blue > 0 && blue < 255) overlap++;
+                        double expected = blue == 255 ? other : horizontal + (other - horizontal) * blue / 255;
+                        if (older && blue != 255 || blue > 0 && Math.abs(other) > 1
+                                || Math.abs(unsigned(index) - (expected + 1) * 127.5) > 2)
+                            throw new AssertionError("Incorrect real view or stretched sample at " + column + " for turn " + yaw);
+                        if (column > 0 && Math.abs(blue - unsigned(index - 2)) > Math.ceil(8000.0 / width))
+                            throw new AssertionError("Hard view boundary at " + column + " for turn " + yaw
+                                    + ": " + unsigned(index - 2) + " to " + blue);
+                    }
+                    if (recovered == 0 || overlap == 0) throw new AssertionError("Missing view overlap or edge coverage");
+                }
+            }
+        } finally {
+            before.close();
+            current.close();
+        }
+    }
+
+    private View viewAt(long time, float yaw) {
+        return new View(time, 1, yaw, 0, yaw, 0, 0, 0, 0, projection);
+    }
+
     private void checkAdjacent(int index, int neighbor, int limit) {
         if (Math.abs(unsigned(index) - unsigned(neighbor)) > limit || Math.abs(unsigned(index + 1) - unsigned(neighbor + 1)) > limit)
             throw new AssertionError("Turn seam at " + index / 4 % width + "," + index / 4 / width);
@@ -261,15 +316,14 @@ public final class Reference {
                      StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
             warp.light(variant.equals("light"));
             boolean stationary = false;
-            log.write("slot,source,sourceTime,deadline,sample,phase,trueYaw,actualYaw,width,height,pairNs,drawNs,withheld,sourceYaw\n");
+            log.write("slot,source,sourceTime,deadline,sample,phase,trueYaw,actualYaw,width,height,pairNs,drawNs,withheld,sourceYaw,priorYaw\n");
             for (int slot = 0; slot < count; slot++) {
                 long deadline = START + Math.round(slot * 1e9 / refresh);
-                if (deadline >= next) {
+                if (deadline >= next && path.finished(current.view, deadline)) {
                     Snapshot reuse = before;
                     before = current;
                     current = reuse;
                     source(current, scene, next, before.view.time());
-                    path.pair(current.view, before.view, next, period, settings.mode);
                     stationary = !current.moving(before, 1);
                     pair.begin();
                     if (stationary) warp.scan(current, before);
@@ -279,8 +333,8 @@ public final class Reference {
                     next = rate == 0 ? next + Math.round(1e9 / realRate) : START + Math.round((1 + Math.round((next - START) * 1e-9 * rate)) * 1e9 / rate);
                     if (scene.equals("interrupted") && slot == 30) next += 83_333_333;
                 }
-                var sample = path.evaluate(current.view, before.view, deadline, 100, null, false);
-                var turn = sample.applied();
+                var sample = path.evaluate(current.view, before.view, deadline, current.view.time(), period, stationary);
+                var turn = sample.turn();
                 float phase = sample.phase();
                 if (variant.equals("clamp")) turn = current.view.turn(Math.max(-15.94f, Math.min(15.94f,
                         View.delta(before.view.yaw(), current.view.yaw()))), 0, phase);
@@ -298,11 +352,11 @@ public final class Reference {
                 }
                 int error = glGetError();
                 if (error != 0) throw new IllegalStateException(label + " GL error " + error);
-                log.write(String.format("%d,%d,%d,%d,%d,%.6f,%.6f,%.6f,%d,%d,%d,%d,%d,%.6f%n", slot, current.id,
+                log.write(String.format("%d,%d,%d,%d,%d,%.6f,%.6f,%.6f,%d,%d,%d,%d,%d,%.6f,%.6f%n", slot, current.id,
                         current.view.time(), deadline, sample.time(), sample.phase(), yaw(scene, sample.time()),
                         current.view.yaw() + turn.yaw(), width, height, pair.sample(), draw.sample(),
                         Math.abs(sample.time() - current.view.time()) > 1 && Math.abs(sample.time() - before.view.time()) > 1 ? 1 : 0,
-                        current.view.yaw()));
+                        current.view.yaw(), before.view.yaw()));
             }
         } finally {
             current.close();

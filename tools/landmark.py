@@ -60,10 +60,10 @@ def main():
         print(f'{row[2]} {row[1]:10s} at {elapsed:5.2f} ms: {leading} px{detail}, phase {row[4]}')
     leading, centers = zip(*samples)
     positions = leading if None in centers else centers
-    real = [index for index, row in enumerate(trace) if row[1] == 'REAL']
-    intervals = [(left, right) for left, right in zip(real, real[1:]) if right > left + 1]
-    if not intervals or not all(positions[index] > positions[index + 1]
-                                for left, right in intervals for index in range(left, right)):
+    pairs = list(zip(trace, trace[1:]))
+    intermediate = any(left[2] == right[2] and right[1] == 'GENERATED' for left, right in pairs)
+    handoff = any(left[2] != right[2] for left, right in pairs)
+    if not intermediate or not handoff or not all(left > right for left, right in zip(positions, positions[1:])):
         raise ValueError('No bracketed intermediate movement or nonmonotonic edge')
 
 

@@ -35,8 +35,12 @@ def distribution(values):
 def covered(identity, row):
     landmark = identity * 40 + 12
     target_angle = np.deg2rad(landmark - float(row['trueYaw']))
-    source_angle = np.deg2rad(landmark - float(row['sourceYaw']))
-    return abs(source_angle) < np.deg2rad(66) and .32 * np.cos(target_angle) < .49 * np.cos(source_angle)
+    for key in ('sourceYaw', 'priorYaw'):
+        if key in row:
+            source_angle = np.deg2rad(landmark - float(row[key]))
+            if abs(source_angle) < np.deg2rad(66) and .32 * np.cos(target_angle) < .49 * np.cos(source_angle):
+                return True
+    return False
 
 
 def grade(file):

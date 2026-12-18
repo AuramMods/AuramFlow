@@ -44,21 +44,14 @@ vec2 priorPoint(vec2 point) {
     vec4 prior = priorFromSource * vec4(point * 2.0 - 1.0,0,1);
     return prior.xy / max(.001,prior.w) * .5 + .5;
 }
-const float edgeBand = .075;
-float margin(vec2 point) {
-    vec2 distanceToCenter = abs(point - .5);
-    return .5 - max(distanceToCenter.x, distanceToCenter.y);
+float coverage(vec4 clip) {
+    return .5 * (clip.w - max(abs(clip.x), abs(clip.y)));
 }
-vec2 edgeShift(vec2 shift, vec2 size) {
-    vec2 room = max(vec2(0), .5 - sign(shift) * (uv - .5) - .5 / size);
-    vec2 band = min(.45 * room, vec2(edgeBand));
-    vec2 start = room - band;
-    vec2 spill = max(abs(shift) - start, vec2(0));
-    vec2 reach = .38 * band;
-    return sign(shift) * (min(abs(shift), start) + reach * spill / max(vec2(1e-6), reach + spill));
+vec2 mirrorEdge(vec2 point) {
+    return 1.0 - abs(1.0 - abs(clamp(point, vec2(-.5), vec2(1.5))));
 }
 vec2 displacement(vec4 field, vec2 point, vec2 rotation, vec2 size) {
-    if (policy.x != 2 || timing.x == 0.0 || field.w == 0.0 || field.w == 2.0 || (field.w == 3.0 && protection.y == 0.0) || field.w == 8.0 || field.w >= 10.0) return rotation;
+    if (policy.x != 2 || timing.x == 0.0 || field.w == 0.0 || field.w == 2.0 || field.w == 8.0 || field.w >= 10.0) return rotation;
     vec2 shift = (point + field.xy - priorPoint(point)) * timing.x;
     if (field.w == 6.0) shift *= 1.0 - protection.z;
     if (field.w == 7.0) shift *= 1.0 - protection.w;
@@ -210,18 +203,32 @@ void main() {
         return;
     }
     vec2 projected = uv + rotation;
-    float room = margin(projected);
-    if (policy.y == 0 && !locked(base.w) && room < edgeBand) {
-        rotation = edgeShift(rotation, size);
-        if (policy.x == 2 && position.w > 0.0) {
-            vec2 prior = priorPoint(projected);
-            vec2 edge = uv + rotation;
-            float coverage = smoothstep(0.0, edgeBand, margin(prior)) * smoothstep(0.0, .02, length(projected - edge));
-            if (coverage > 0.0 && !locked(texture(priorSurface,prior).w) && !locked(texture(surface,edge).w)) {
-                vec3 fill = mix(texture(world,edge).rgb, texture(history,prior).rgb, coverage);
-                color = vec4(compose(size,fill,original,finalPixel),1.0);
-                return;
+    float border = coverage(position);
+    const float overlap = .14;
+    if (policy.y == 0 && !locked(base.w) && border < overlap && movement.z <= 0.0) {
+        vec4 previous = priorFromSource * position;
+        vec2 prior = previous.xy / max(previous.w,.001) * .5 + .5;
+        float pastBorder = coverage(previous);
+        bool available = movement.y < 0.0 && previous.w > 0.0;
+        if (border <= 0.0) {
+            vec2 point = mirrorEdge(projected);
+            vec2 past = mirrorEdge(prior);
+            vec3 fill = policy.x > 0 && locked(texture(surface,point).w) ? original : texture(world,point).rgb;
+            if (available && (protection.y == 0.0 || !locked(texture(priorSurface,past).w))) {
+                float blend = pastBorder >= 0.0 || position.w <= 0.0 ? 1.0
+                    : smoothstep(-.5,.5,(pastBorder - border) / max(.001,-min(border,pastBorder)));
+                fill = mix(fill,texture(history,past).rgb,blend);
             }
+            color = vec4(compose(size,fill,original,finalPixel),1.0);
+            return;
+        }
+        if (available && pastBorder > border && (timing.x == 0.0 || texture(surface,projected).w == 2.0)
+                && (policy.x == 0 || texture(surface,projected).w <= 3.0)
+                && (protection.y == 0.0 || texture(priorSurface,prior).w <= 3.0)) {
+            float blend = smoothstep(0.0,min(overlap,pastBorder),border);
+            vec3 fill = mix(texture(history,prior).rgb,texture(world,projected).rgb,blend);
+            color = vec4(compose(size,fill,original,finalPixel),1.0);
+            return;
         }
     }
     if (policy.y == 0 && policy.x > 0) {
@@ -321,7 +328,7 @@ void main() {
     vec3 result = texture(world, sampleUV).rgb;
     if (!inside(sampleUV) || (policy.x > 0 && confidence > 0.0 && timing.w > 0.0
             && (protectedEdge(sampleUV) || protectedEdge(uv)))) confidence = 0.0;
-    if (movement.y < 0.0 && movement.z <= 0.0 && policy.x == 2 && field.w > 0.0 && field.w < 8.0) {
+    if (movement.y < 0.0 && (timing.x != 0.0 || dot(residual,residual) > 0.0) && movement.z <= 0.0 && policy.x == 2 && field.w > 0.0 && field.w < 8.0) {
         vec2 prior = sampleUV + field.xy + residual;
         vec4 older = texture(priorSurface, prior);
         vec3 past = texture(history, prior).rgb;

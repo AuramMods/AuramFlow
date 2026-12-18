@@ -16,6 +16,11 @@ class Swap:
     phase: float
     started: int
 
+    def delivery(self, previous):
+        if self.source != previous.source:
+            return 'REAL'
+        return 'GENERATED' if self.kind == 'GENERATED' else 'REPEAT'
+
 
 def stats(samples):
     if not samples:
@@ -28,9 +33,8 @@ def report(swaps):
     if len(swaps) < 2:
         raise ValueError("Need two or more completed swaps")
     duration = (swaps[-1].nanos - swaps[0].nanos) / 1e9
-    counts = Counter(row.kind for row in swaps[1:])
-    real = [row for row in swaps if row.kind == "REAL"]
     pairs = list(zip(swaps, swaps[1:]))
+    counts = Counter(right.delivery(left) for left, right in pairs)
     intervals = [right.nanos - left.nanos for left, right in pairs]
     drops = sum(max(0, right.source - left.source - 1) for left, right in pairs)
     fresh = [right for left, right in pairs if right.source != left.source]
@@ -41,7 +45,7 @@ def report(swaps):
           f"{counts['REPEAT'] / duration:.1f}H, {len(fresh)/duration:.1f} new sources/s, {drops} missing IDs, {duplicates} duplicate phases")
     print(f"p50/95/99 ms: intervals {stats(intervals)}, "
           f"submit-to-first-use {stats([row.nanos - row.submitted for row in fresh])}, "
-          f"generated source age {stats([row.nanos - row.submitted for row in swaps if row.kind == 'GENERATED'])}")
+          f"generated source age {stats([row.nanos - row.submitted for prior, row in pairs if row.delivery(prior) == 'GENERATED'])}")
     if duplicates or min(intervals) <= 0:
         raise ValueError("Inspect repeated phases or nonmonotonic timestamps")
 

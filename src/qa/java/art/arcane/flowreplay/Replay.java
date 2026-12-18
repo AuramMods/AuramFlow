@@ -112,7 +112,7 @@ public final class Replay {
             long start = System.nanoTime();
             mouse.turnPlayer();
             System.out.println("FLOW_FLICK start=" + start + " yaw=" + initial + " to=" + game.player.getYRot()
-                    + " processed=" + System.nanoTime() + " correction=" + !Recorder.suppressAim + " label=" + label);
+                    + " processed=" + System.nanoTime() + " label=" + label);
             long resume = start + 85_000_000L;
             long now = System.nanoTime();
             while (now < resume && !Thread.currentThread().isInterrupted()) {
@@ -152,8 +152,6 @@ public final class Replay {
             } else if (command.startsWith("flick ")) {
                 String[] arguments = command.split(" ");
                 flick(game, Double.parseDouble(arguments[1]), arguments.length > 2 ? arguments[2] : "anyflick");
-            } else if (command.startsWith("aim ")) {
-                Recorder.suppressAim = !Boolean.parseBoolean(command.substring(4));
             } else if (command.startsWith("swing ")) {
                 String[] arguments = command.split(" ");
                 game.player.swing(net.minecraft.world.InteractionHand.MAIN_HAND);

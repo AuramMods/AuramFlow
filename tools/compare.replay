@@ -13,19 +13,18 @@ close
 freeze true
 wait 1
 dump anyhold
-aim false
+freeze false
 flick 80 spancontrol
-aim true
 flick -80 spanreverse
 flick 80 spanlate
 flick -80 none
-freeze false
 pan 20 1000 -8
 wait 4
 dump spanfast
 dump spanfast2
 dump spanfast3
 dump spanfast4
+screenshot spin
 pan 45:90 30 -24
 wait 6
 pan 0 30 -24

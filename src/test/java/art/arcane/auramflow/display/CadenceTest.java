@@ -1,7 +1,6 @@
 package art.arcane.auramflow.display;
 
 import art.arcane.auramflow.FrameMeter;
-import art.arcane.auramflow.Settings;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -108,7 +107,7 @@ class CadenceTest {
     }
 
     @ParameterizedTest @ValueSource(ints = {120, 144, 165, 240, 360})
-    void steadyRotationTracksTimeAcrossJitterSkippedSourcesAndWrap(int refresh) {
+    void steadyRotationStaysBetweenReadySourcesAcrossJitterAndWrap(int refresh) {
         long period = Math.round(1e9 / refresh);
         for (float rate : new float[]{.01f, 1f, -1f}) {
             var path = new Trajectory();
@@ -116,57 +115,45 @@ class CadenceTest {
             View prior = view(start - 50_000_000L, 176 - rate * 50);
             View current = view(start, 176);
             long next = start + 50_000_000L;
-            path.pair(current, prior, start, period, Settings.Mode.AUTO);
-            float last = 0;
+            float last = prior.yaw();
             for (int slot = 0; slot < refresh; slot++) {
                 long now = start + slot * period;
-                if (now >= next) {
+                if (now >= next && path.finished(current, now)) {
                     prior = current;
                     current = view(next, (176 + (next - start) / 1e6f * rate) % 360);
                     next += slot % 4 == 1 ? 56_000_000 : 47_000_000;
-                    path.pair(current, prior, current.time(), period, Settings.Mode.AUTO);
                 }
-                var pose = path.evaluate(current, prior, now, 100, null, false);
-                float yaw = current.yaw() + pose.applied().yaw();
-                if (slot != 0) assertEquals(rate * period / 1e6f, View.delta(last, yaw), .001f);
+                var pose = path.evaluate(current, prior, now, current.time(), period, false);
+                float yaw = current.yaw() + pose.turn().yaw();
+                assertTrue(pose.phase() >= -1 && pose.phase() <= 0);
+                assertTrue(pose.time() >= prior.time() && pose.time() <= current.time());
+                float step = View.delta(last, yaw) * Math.signum(rate);
+                assertTrue(step >= -.001f && step <= Math.abs(rate) * period / 1e6f + .001f);
+                assertEquals(0, View.delta(176 + (pose.time() - start) / 1e6f * rate, yaw), .001f);
                 last = yaw;
             }
         }
     }
 
     @ParameterizedTest @ValueSource(ints = {720, 960, 1440, 2160})
-    void landmarkCrossesPredictionToInterpolationWithoutTravelClamp(int height) {
+    void landmarkCrossesRealPairBoundaryWithoutTravelClamp(int height) {
         var path = new Trajectory();
         var before = view(950_000_000, -50);
         var first = view(1_000_000_000, 0);
         var second = view(1_050_000_000, 50);
         long period = 8_333_333;
-        path.pair(first, before, first.time(), period, Settings.Mode.AUTO);
         double focal = height * .5 * first.projection().m11();
-        for (int slot = 0; slot < 10; slot++) {
-            if (slot == 6) path.pair(second, first, second.time(), period, Settings.Mode.AUTO);
+        for (int slot = 0; slot < 12; slot++) {
+            long deadline = first.time() + Math.round(slot * 1e9 / 120);
+            if (slot == 6) assertTrue(path.finished(first, deadline));
             var source = slot < 6 ? first : second;
-            var motion = path.evaluate(source, slot < 6 ? before : first, first.time() + slot * period, 100, null, false);
-            double sourceEdge = Math.tan(Math.toRadians(30 - source.yaw())) * first.projection().m00();
-            var target = source.sourceFromTarget(motion.applied()).invert()
+            var motion = path.evaluate(source, slot < 6 ? before : first, deadline, source.time(), period, false);
+            double sourceEdge = Math.tan(Math.toRadians(-source.yaw())) * first.projection().m00();
+            var target = source.sourceFromTarget(motion.turn()).invert()
                     .transformProject(new org.joml.Vector3f((float)sourceEdge, 0, 0));
-            double expected = focal * Math.tan(Math.toRadians(30 - (slot - 1) * period / 1e6));
+            double expected = focal * Math.tan(Math.toRadians(50 - (deadline - first.time()) / 1e6));
             assertEquals(expected, target.x * height * 8 / 9, .005);
         }
-    }
-
-    @Test void boundedPredictionAndTrueReversal() {
-        var path = new Trajectory();
-        var first = view(1_000_000_000L, 0);
-        var second = view(first.time() + 50_000_000, 50);
-        var third = view(second.time() + 50_000_000, 40);
-        path.pair(second, first, second.time(), 8_333_333, Settings.Mode.PREDICT);
-        var prediction = path.evaluate(second, first, second.time() + 42_000_000, 100, null, false);
-        assertEquals(42, prediction.applied().yaw(), .001);
-        path.pair(third, second, third.time(), 8_333_333, Settings.Mode.AUTO);
-        var reverse = path.evaluate(third, second, third.time(), 100, null, false);
-        assertTrue(third.yaw() + reverse.applied().yaw() < 92);
-        assertTrue(path.evaluate(third, second, third.time() + 190_000_000, 100, null, false).phase() < 1.5);
     }
 
     @Test void yawTakesTheShortPathAndHistoryBreaksOnCuts() {
@@ -176,7 +163,7 @@ class CadenceTest {
         var before = new View(1, 1, 359, 0, 359, 0, 0, 0, 0, projection);
         var after = new View(16_000_001, 1, 1, 0, 1, 0, 0, 0, 0, projection);
         assertTrue(after.continuous(before));
-        assertTrue(after.sourceFromTarget(before, 0.5f).transformProject(new org.joml.Vector3f()).x > 0);
+        assertTrue(before.fromView(after).transformProject(new org.joml.Vector3f()).x > 0);
         assertFalse(new View(2, 2, 1, 0, 1, 0, 0, 0, 0, projection).continuous(before));
         assertFalse(new View(2, 1, 1, 0, 1, 0, 30, 0, 0, projection).continuous(before));
         assertFalse(new View(2, 1, 90, 0, 90, 0, 0, 0, 0, projection).continuous(before));
@@ -201,100 +188,68 @@ class CadenceTest {
         assertFalse(new View(50_000_001, 1, 40, 35, 40, 35, 4, 0, 0, projection).continuous(before));
         assertFalse(new View(50_000_001, 1, 40, 35, 40, 35, 0, 0, 0, new Matrix4f()).continuous(before));
         var blend = flick.turn(before, -.5f);
-        var first = flick.turn(before, .25f);
-        var third = flick.turn(before, .75f);
+        var first = flick.turn(before, -.25f);
+        var third = flick.turn(before, -.75f);
         assertTrue(blend.yaw() < 0 && blend.pitch() < 0);
-        assertTrue(first.yaw() > 0 && first.pitch() > 0);
+        assertTrue(first.yaw() < 0 && first.pitch() < 0);
         assertEquals(3 * first.yaw(), third.yaw(), .0001);
-        assertEquals(37.5f, third.yaw());
-    }
-
-    @ParameterizedTest @ValueSource(ints = {1, 4, 16})
-    void mouseBatchesKeepMovingAcrossAllSixRefreshes(int events) {
-        var path = new Trajectory();
-        long start = 1_000_000_000L, gap = 50_000_000L, period = 8_333_333L;
-        View before = view(start - gap, 338);
-        View.Look look = null;
-        float previous = 0;
-        for (int frame = 0; frame < 5; frame++) {
-            long now = start + frame * gap;
-            View current = view(now, (350 + frame * 12) % 360);
-            for (int event = 1; event <= events; event++) {
-                float yaw = (before.yaw() + 12f * event / events) % 360;
-                look = View.Look.processed(before, now - (events - event + 1) * 100_000L, yaw, 0, look);
-            }
-            path.pair(current, before, now, period, Settings.Mode.AUTO);
-            for (int slot = 0; slot < 6; slot++) {
-                long deadline = now + period * slot;
-                var preview = look.preview(current, before, deadline, 100);
-                var pose = path.evaluate(current, before, deadline, 100, preview, false);
-                float yaw = current.yaw() + pose.applied().yaw();
-                if (frame > 1 || frame == 1 && slot > 0) assertEquals(2, View.delta(previous, yaw), .005f);
-                previous = yaw;
-            }
-            before = current;
-        }
+        assertEquals(-37.5f, third.yaw());
     }
 
     @ParameterizedTest @ValueSource(ints = {120, 360})
-    void firstSlowRenderDoesNotPinLaterTurnsToThePreviousFrame(int refresh) {
+    void flickAndReversalNeverRunAheadOrSnapBack(int refresh) {
+        var path = new Trajectory();
         long period = Math.round(1e9 / refresh);
-        long gap = 50_000_000L, render = 20_000_000L;
-        var path = new Trajectory();
-        View before = view(1_000_000_000L, 0);
-        path.pair(before, null, before.time() + 135_000_000L, period, Settings.Mode.AUTO);
-        path.evaluate(before, before, before.time() + 136_000_000L, 100, null, true);
-        float previous = 0;
-        for (int frame = 0; frame < 10; frame++) {
-            View current = view(before.time() + (frame == 0 ? 150_000_000L : gap), before.yaw() + (frame == 0 ? 18 : 6));
-            long submitted = current.time() + render;
-            path.pair(current, before, submitted, period, Settings.Mode.AUTO);
-            for (int slot = 0; slot < refresh / 20; slot++) {
-                long deadline = submitted + period * slot;
-                var motion = path.evaluate(current, before, deadline, 100, null, false);
-                assertEquals(deadline - render - period, motion.time());
-                float yaw = current.yaw() + motion.applied().yaw();
-                if (slot > 0 || frame > 0) assertEquals(120 * period / 1e9f, View.delta(previous, yaw), .001f);
-                previous = yaw;
+        var prior = view(1_000_000_000L, 175);
+        path.evaluate(prior, prior, prior.time(), prior.time(), period, true);
+        for (float rate : new float[]{0, 50, -50, -1, -.1f, 0}) {
+            var current = new View(prior.time() + 50_000_000, 1, View.delta(0, prior.yaw() + rate),
+                    prior.pitch() + rate, prior.aimYaw() + rate, prior.aimPitch() + rate, 0, 0, 0, prior.projection());
+            for (int slot = 1; slot <= refresh / 20; slot++) {
+                long deadline = prior.time() + Math.round(slot * 1e9 / refresh);
+                var sample = path.evaluate(current, prior, deadline, prior.time(), period, rate == 0);
+                float expected = rate * slot * 20 / refresh;
+                assertEquals(expected, View.delta(prior.yaw(), current.yaw() + sample.turn().yaw()), .001);
+                assertEquals(expected, current.pitch() + sample.turn().pitch() - prior.pitch(), .001);
+                assertEquals(rate != 0, sample.rotated());
             }
-            before = current;
+            prior = current;
         }
     }
 
-    @Test void slowingAnAnalogTurnDoesNotKeepAccumulatingOvershoot() {
+    @Test void stalledFlickPlaysAcrossTheUsualIntervalWithoutAJumpWhenRenderingResumes() {
         var path = new Trajectory();
-        long start = 1_000_000_000L, gap = 50_000_000L, period = 8_333_333L;
-        View before = view(start - gap, 12);
-        float yaw = 0;
-        for (int frame = 0; frame < 4; frame++) {
-            View current = view(start + gap * frame, 24 + frame);
-            path.pair(current, before, current.time(), period, Settings.Mode.AUTO);
-            for (int slot = 0; slot < 6; slot++) {
-                var pose = path.evaluate(current, before, current.time() + period * slot, 100, null, false);
-                yaw = current.yaw() + pose.applied().yaw();
-            }
-            if (frame == 0) assertEquals(32, yaw, .01);
-            else assertEquals(current.yaw() + 2f / 3, yaw, .15);
-            before = current;
+        long period = 10_000_000;
+        var before = view(950_000_000, -8);
+        var first = view(1_000_000_000, -8);
+        var flick = view(1_150_000_000, 4);
+        var next = view(1_200_000_000, 4);
+        for (long now = first.time(); now < flick.time(); now += period) {
+            path.evaluate(first, before, now, first.time(), period, true);
         }
+        for (int slot = 1; slot <= 5; slot++) {
+            long deadline = flick.time() + (slot - 1) * period;
+            var pose = path.evaluate(flick, first, deadline, flick.time(), period, false);
+            assertEquals(-8 + slot * 2.4, flick.yaw() + pose.turn().yaw(), .001);
+        }
+        assertTrue(path.finished(flick, next.time()));
+        var pose = path.evaluate(next, flick, next.time(), next.time(), period, true);
+        assertEquals(flick.time() + period, pose.time());
     }
 
-    @Test void latestProcessedAimSurvivesGpuLagWithoutRepeatingOnHandoff() {
-        var older = view(5_000_000, 356);
-        var frame = view(25_000_000, 359);
-        var input = View.Look.processed(frame, 30_000_000, 1, 89, null);
-        var next = new View(50_000_001, 1, 1, 89, 1, 89, 0, 0, 0, frame.projection());
-        assertEquals(5, input.preview(older, older, 36_000_000, 100).yaw());
-        assertEquals(new View.Turn(2, 89), input.preview(frame, older, 40_000_000, 100));
-        assertEquals(90, input.preview(frame, older, 40_000_000, 125).pitch());
-        assertEquals(new View.Turn(0, 0), input.preview(next, frame, 60_000_000, 100));
-        assertNull(input.preview(frame, older, 40_000_000, 0));
-        assertNull(input.preview(frame, older, 240_000_000, 100));
-        assertNull(input.preview(view(50_000_001, 20), frame, 70_000_000, 100));
-        assertEquals(2, input.preview(frame, older, 225_000_000, 100).yaw());
-        assertNull(input.preview(view(225_000_001, 1), frame, 226_000_000, 100));
-        var reverse = View.Look.processed(frame, 45_000_000, 350, 0, input);
-        assertTrue(reverse.preview(frame, older, 46_000_000, 100).yaw() < -9);
+    @Test void lateSourceHoldsTheEndpointWithoutTurningPastIt() {
+        var path = new Trajectory();
+        var prior = view(1_000_000_000, 0);
+        var current = view(1_050_000_000, 50);
+        long ready = current.time() + 12_000_000;
+        for (int slot = 0; slot < 18; slot++) {
+            var sample = path.evaluate(current, prior, ready + slot * 10_000_000L, ready, 10_000_000, false);
+            assertEquals(Math.min(slot * 10, 50), current.yaw() + sample.turn().yaw(), .001);
+            assertEquals(slot > 0 && slot <= 5, sample.rotated());
+        }
+        var cut = view(1_400_000_000, -75);
+        assertFalse(cut.continuous(current));
+        assertEquals(0, path.evaluate(cut, cut, cut.time(), cut.time(), 10_000_000, false).phase());
     }
 
     @ParameterizedTest
@@ -316,18 +271,16 @@ class CadenceTest {
         assertEquals(10 * Math.max(120 - rate, 0), fills);
     }
 
-    @Test void timingModeControlsWorldDelayNotStationarity() {
-        for (var mode : Settings.Mode.values()) {
+    @Test void worldAndCameraShareOneClockAndNativeFramesBypassIt() {
+        var first = view(1_000_000_000, 0);
+        var second = view(1_050_000_000, 12);
+        for (boolean stationary : new boolean[]{true, false}) {
             var timeline = new Trajectory();
-            var first = view(1_000_000_000, 0);
-            var second = view(1_050_000_000, 0);
-            timeline.pair(second, first, second.time(), 8_000_000, mode);
-            var result = timeline.evaluate(second, first, second.time(), 100, null, false);
-            assertEquals(switch (mode) {
-                case PREDICT -> 0f;
-                case AUTO -> -.16f;
-                case INTERPOLATE -> -1f;
-            }, result.phase(), .00001);
+            var result = timeline.evaluate(second, first, second.time() + 25_000_000, second.time(), 8_000_000, stationary);
+            assertEquals(-.5f, result.phase());
+            assertEquals(stationary ? 0 : -6, result.turn().yaw());
+            var nativeView = view(second.time() + 5_000_000, 20);
+            assertEquals(0, timeline.evaluate(nativeView, second, nativeView.time(), nativeView.time(), 8_000_000, false).phase());
         }
     }
 

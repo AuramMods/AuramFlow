@@ -62,7 +62,6 @@ vec4 transformHand(int first, int end, vec2 size, out float valid, out float pha
     turn *= elongated;
     vec2 zoom = mix(vec2(sqrt(current.area / prior.area)),current.spread / prior.spread,elongated);
     float sweep = smoothstep(.12,.22,length(travel) / size.y);
-    phase = mix(phase,clamp(phase - .83,-1.0,0.0),sweep);
     float ratio = texelFetch(columns,ivec2(0,2),0).w;
     vec2 correction = vec2(0);
     float bend = 0.0;
@@ -76,12 +75,7 @@ vec4 transformHand(int first, int end, vec2 size, out float valid, out float pha
         correction = amount * acceleration;
         bend = amount * clamp(current.slope - prior.slope - ratio * (prior.slope - older.slope),-.12,.12);
     }
-    float limit = phase > 0.0 ? 1.5 : 2.5;
-    zoom = clamp(zoom,vec2(1.0 / limit),vec2(limit));
-    if (phase > 0.0) {
-        float distance = length(travel) + abs(turn) * size.y * .25;
-        phase *= min(1.0, size.y * .12 / max(distance,1.0));
-    }
+    zoom = clamp(zoom,vec2(.4),vec2(2.5));
     vec2 offset = rotation(-current.angle - phase * turn) * (uv * size - current.center - phase * travel - correction);
     offset *= pow(zoom,vec2(-phase));
     valid = 1.0;
