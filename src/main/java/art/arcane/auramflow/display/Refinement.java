@@ -1,10 +1,13 @@
 package art.arcane.auramflow.display;
 
+import art.arcane.auramflow.Settings;
 import org.lwjgl.system.MemoryStack;
 
 import static org.lwjgl.opengl.GL32C.*;
 
 final class Refinement implements AutoCloseable {
+    static final float DEPTH_TOLERANCE = .12f;
+    private static final float CONFIDENCE = .55f;
     private final int program = Warp.link("match.frag");
     private final int validate = Warp.link("validate.frag");
     private final int consensus = Warp.link("consensus.frag");
@@ -39,9 +42,8 @@ final class Refinement implements AutoCloseable {
     }
 
     boolean search(Snapshot source, Snapshot before, boolean stationary, boolean match, boolean light) {
-        var options = source.settings;
         fallback = source.world;
-        int step = options.spacing;
+        int step = source.settings.sampleStep(source.width, source.height);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
         try {
             glActiveTexture(GL_TEXTURE5);
@@ -96,7 +98,7 @@ final class Refinement implements AutoCloseable {
         try (var stack = MemoryStack.stackPush()) {
             var rectangles = stack.mallocFloat(Tracks.LIMIT * 4);
             var motion = stack.mallocFloat(Tracks.LIMIT * 4);
-            int count = source.tracks.batch(before.tracks, source.view, width, height, source.settings.maxMotion, rectangles, motion);
+            int count = source.tracks.batch(before.tracks, source.view, width, height, Settings.residualLimit(height), rectangles, motion);
             output(texture, spacing, 0);
             if (light) glClearBufferfv(GL_COLOR, 0, stack.floats(0, 0, 0, 0));
             if (count == 0) return;
@@ -113,22 +115,20 @@ final class Refinement implements AutoCloseable {
             var matrix = source.view.sourceFromTarget(before.view, -1).get(stack.mallocFloat(16));
             glUseProgram(program);
             glUniformMatrix4fv(reverse, false, matrix);
-            glUniform4f(search, options.radius, options.passes, options.confidence / 100f, options.depthTolerance / 100f);
+            glUniform4f(search, 12, options.passes, CONFIDENCE, DEPTH_TOLERANCE);
             for (int direction = 0; direction < 2; direction++) {
                 int seed = 0;
-                if (options.passes >= 2) {
-                    level(16, coarse, seed, direction, options.structures);
-                    seed = coarse;
-                }
-                if (options.passes >= 2 && spacing < 8) {
-                    level(8, medium, seed, direction, options.structures);
+                level(16, coarse, seed, direction);
+                seed = coarse;
+                if (spacing < 8) {
+                    level(8, medium, seed, direction);
                     seed = medium;
                 }
-                level(spacing, direction == 0 ? backward : texture, seed, direction, options.structures);
+                level(spacing, direction == 0 ? backward : texture, seed, direction);
             }
             glUseProgram(validate);
             glUniformMatrix4fv(projection, false, matrix);
-            glUniform3f(threshold, options.confidence / 100f, options.depthTolerance / 100f, spacing);
+            glUniform3f(threshold, CONFIDENCE, DEPTH_TOLERANCE, spacing);
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, backward);
             output(verified, spacing, texture);
@@ -141,9 +141,9 @@ final class Refinement implements AutoCloseable {
         }
     }
 
-    private void level(int step, int handle, int seed, int direction, boolean structures) {
+    private void level(int step, int handle, int seed, int direction) {
         output(handle, step, seed);
-        glUniform4i(parameters, direction, structures ? 1 : 0, seed == 0 ? 0 : step, step == spacing ? 1 : 0);
+        glUniform4i(parameters, direction, 1, seed == 0 ? 0 : step, step == spacing ? 1 : 0);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
 

@@ -19,13 +19,15 @@ def report(path, start, end):
     paths = Counter((row["path"], row["tier"], row["target"]) for row in rows[1:])
     config = data["settings"]
     print(f"{path.name}: {data['device']} {data['driver']} {data['width']}x{data['height']} "
-          f"refresh={first['refresh']} cap={data['cap']} vsync={data['vsync']} {config['preset']} {config['mode']}")
-    generated = counts['GENERATED'] / seconds
-    real = counts['REAL'] / seconds
+          f"refresh={first['refresh']} cap={data['cap']} vsync={data['vsync']} {config.get('preset', '')} {config['mode']}")
+    actual = [row for previous, row in zip(rows, rows[1:]) if previous['source'] != row['source']]
+    real = len(actual) / seconds
+    generated = sum(previous['source'] == row['source'] and row['kind'] == 'GENERATED'
+                    for previous, row in zip(rows, rows[1:])) / seconds
     print(f"{seconds:.2f}s IDs {first['source']}..{last['source']}: {real+generated:.1f} FPS "
-          f"({generated:.1f}G / {real:.1f}R), {(last['produced']-first['produced'])/seconds:.1f} produced/s, "
-          f"{counts['REPEAT']} repeats, " + ", ".join(f"{last[key]-first[key]} {key}" for key in ('drops', 'late', 'failures')))
-    actual = [row for row in rows[1:] if row['kind'] == 'REAL']
+          f"({real:.1f}r+{generated:.1f}g), {(last['produced']-first['produced'])/seconds:.1f} produced/s, "
+          + ", ".join(f"{last[key]-first[key]} {key}" for key in ('drops', 'late', 'failures')))
+    print("Raw swap paths:", dict(counts))
     print("p50/95/99 ms: interval", stats([row['intervalUs'] * 1000 for row in rows[1:]]),
           "real render-to-swap", stats([row['renderToSwapUs'] * 1000 for row in actual if row['renderToSwapUs'] >= 0]),
           "real submit-to-swap", stats([row['ageUs'] * 1000 for row in actual]),

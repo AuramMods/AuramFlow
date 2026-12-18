@@ -277,15 +277,34 @@ class CadenceTest {
         assertEquals(REAL, clock.choose(clock.deadline(), true, 0));
     }
 
+    @Test void aReprojectedNewRenderIsNotAnExtraFrame() {
+        var meter = new FrameMeter();
+        for (int slot = 0; slot < 120; slot++) {
+            meter.presented(slot * 1_000_000_000L / 120, FrameMeter.Kind.GENERATED, slot / 2, 0, 0, .5f);
+        }
+        assertEquals("120 FPS (60r+60g)", meter.rates(999_999_999L).label());
+        assertEquals("119 FPS (59r+60g)", meter.rates(1_000_000_000L).label());
+    }
+
+    @Test void aQuietSceneStillCountsNewSourcesButNotHolds() {
+        var meter = new FrameMeter();
+        for (int slot = 0; slot < 120; slot++) {
+            meter.presented(slot * 1_000_000_000L / 120, FrameMeter.Kind.REPEAT, slot / 6, 0, 0, 0);
+        }
+        assertEquals("20 FPS (20r+0g)", meter.rates(999_999_999L).label());
+        meter.produce();
+        meter.drop();
+        meter.failure();
+        meter.presented(1_000_000_000L, FrameMeter.Kind.REAL, 21, 0, 0, 0);
+        assertEquals("20 FPS (20r+0g)", meter.rates(1_000_000_000L).label());
+    }
+
     @Test void ignoresRepeatsAndExpiresOldSubmissions() {
         var meter = new FrameMeter();
-        for (int frame = 0; frame < 5000; frame++) meter.swapped(frame * 10_000_000L, FrameMeter.Kind.REAL);
-        meter.swapped(50_000_000_000L, FrameMeter.Kind.GENERATED);
-        meter.swapped(50_001_000_000L, FrameMeter.Kind.REPEAT);
-        var rates = meter.rates(50_001_000_000L, 1000);
-        assertEquals(new FrameMeter.Rates(99, 1, 1), rates);
-        assertEquals(100, rates.total());
-        assertEquals(101, rates.swaps());
-        assertEquals(0, meter.rates(51_001_000_000L, 1000).total());
+        for (int frame = 0; frame < 5000; frame++) meter.presented(frame * 10_000_000L, FrameMeter.Kind.REAL, frame, 0, 0, 0);
+        meter.presented(50_000_000_000L, FrameMeter.Kind.GENERATED, 4999, 0, 0, .5f);
+        meter.presented(50_001_000_000L, FrameMeter.Kind.REPEAT, 4999, 0, 0, .5f);
+        assertEquals("100 FPS (99r+1g)", meter.rates(50_001_000_000L).label());
+        assertEquals(0, meter.rates(51_001_000_000L).total());
     }
 }

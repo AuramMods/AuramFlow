@@ -15,13 +15,14 @@ public final class FrameMeter {
 
     public boolean recording() { return Feedback.active() != null; }
     public void motion(Motion motion) { this.motion = motion; }
-    public record Rates(int real, int generated, int repeats) {
+    public record Rates(int real, int generated) {
         public int total() { return real + generated; }
-        public int swaps() { return total() + repeats; }
+        public String label() { return total() + " FPS (" + real + "r+" + generated + "g)"; }
     }
 
     private final long[] times = new long[4096];
-    private final Kind[] kinds = new Kind[times.length];
+    private final boolean[] renders = new boolean[times.length];
+    private long lastSource = Long.MIN_VALUE;
     private int cursor;
     private int size;
     private long dropped, failed, produced, late;
@@ -57,7 +58,14 @@ public final class FrameMeter {
     public synchronized void late() { late++; }
 
     public synchronized void presented(long now, Kind kind, long id, long submitted, long camera, float phase) {
-        swapped(now, kind);
+        boolean fresh = id != lastSource;
+        if (fresh || kind == Kind.GENERATED) {
+            times[cursor] = now;
+            renders[cursor] = fresh;
+            cursor = (cursor + 1) % times.length;
+            size = Math.min(size + 1, times.length);
+            lastSource = id;
+        }
         Feedback capture = Feedback.active();
         if (capture != null) capture.add(now, kind, id, submitted, camera, phase, status, target, refresh, tier,
                 gpuNanos, produced, dropped, failed, late, motion, timing);
@@ -65,25 +73,14 @@ public final class FrameMeter {
         timing = null;
     }
 
-    public synchronized void swapped(long now, Kind kind) {
-        times[cursor] = now;
-        kinds[cursor] = kind;
-        cursor = (cursor + 1) % times.length;
-        size = Math.min(size + 1, times.length);
-    }
-
-    public synchronized Rates rates(long now, int windowMillis) {
-        int real = 0, generated = 0, repeats = 0;
+    public synchronized Rates rates(long now) {
+        int real = 0, generated = 0;
         for (int offset = 1; offset <= size; offset++) {
             int index = (cursor + times.length - offset) % times.length;
-            if (now - times[index] >= windowMillis * 1_000_000L) break;
-            switch (kinds[index]) {
-                case REAL -> real++;
-                case GENERATED -> generated++;
-                case REPEAT -> repeats++;
-            }
+            if (now - times[index] >= 1_000_000_000L) break;
+            if (renders[index]) real++;
+            else generated++;
         }
-        float factor = 1000f / windowMillis;
-        return new Rates(Math.round(real * factor), Math.round(generated * factor), Math.round(repeats * factor));
+        return new Rates(real, generated);
     }
 }

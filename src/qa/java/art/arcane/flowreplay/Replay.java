@@ -23,6 +23,7 @@ import java.util.concurrent.locks.LockSupport;
 @Mod("flowreplay")
 public final class Replay {
     private final Path request = Path.of("flow-command");
+    private final Experiments experiments = new Experiments();
     private long next;
     private long period, deadline;
     private int minimumRate, maximumRate;
@@ -192,7 +193,7 @@ public final class Replay {
             } else if (command.equals("open") || command.startsWith("open ")) {
                 var selection = EmbeddiumVideoOptionsScreen.class.getDeclaredField("tabFrameSelectedTab");
                 selection.setAccessible(true);
-                ((AtomicReference<Component>)selection.get(null)).set(Component.literal(command.equals("open") ? "Overview" : command.substring(5)));
+                ((AtomicReference<Component>)selection.get(null)).set(Component.literal(command.equals("open") ? "AuramFlow" : command.substring(5)));
                 var monitor = game.getWindow().findBestMonitor();
                 if (monitor != null && monitor.getModeCount() > 0) {
                     game.setScreen(new SodiumOptionsGUI(null));
@@ -203,21 +204,29 @@ public final class Replay {
                     game.setScreen(new EmbeddiumVideoOptionsScreen(null, pages));
                 }
             } else if (command.equals("close")) {
+                experiments.clear();
                 game.setScreen(null);
             } else if (command.equals("apply") || command.equals("undo")) {
                 var method = game.screen.getClass().getDeclaredMethod(command + "Changes");
                 method.setAccessible(true);
                 method.invoke(game.screen);
+                if (command.equals("apply")) experiments.apply();
+                experiments.clear();
             } else {
                 var field = game.screen.getClass().getDeclaredField("pages");
                 field.setAccessible(true);
                 var pages = (List<OptionPage>)field.get(game.screen);
                 var options = pages.stream().filter(item -> item.getId().getModId().equals("auramflow"))
                         .flatMap(page -> page.getOptions().stream()).toList();
+                boolean single = options.size() == 1 && options.get(0).getId().getPath().equals("enabled");
+                String edit = single && command.startsWith("native_only=")
+                        ? "enabled=" + !Boolean.parseBoolean(command.substring(12)) : command;
+                boolean matched = command.equals("list");
                 for (Option option : options) {
                     String key = option.getId().getPath();
-                    if (command.startsWith(key + "=")) {
-                        String value = command.substring(key.length() + 1);
+                    if (edit.startsWith(key + "=")) {
+                        matched = true;
+                        String value = edit.substring(key.length() + 1);
                         Object old = option.getValue();
                         if (old instanceof Boolean) option.setValue(Boolean.valueOf(value));
                         else if (old instanceof Integer) option.setValue(Integer.valueOf(value));
@@ -225,6 +234,8 @@ public final class Replay {
                     }
                     System.out.println("FLOW_OPTION " + key + "=" + option.getValue() + " dirty=" + option.hasChanged());
                 }
+                if (!matched && single) experiments.stage(command);
+                else if (!matched) throw new IllegalArgumentException("No option: " + command);
             }
             var meter = art.arcane.auramflow.FrameMeter.INSTANCE;
             System.out.println("FLOW_OK " + command + " tier=" + meter.tier() + " gpu=" + meter.gpuNanos() + " state=" + meter.status()

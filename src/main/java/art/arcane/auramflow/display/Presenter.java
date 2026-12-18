@@ -178,8 +178,8 @@ final class Presenter implements Runnable {
         } else if (fresh) scanning = false;
         View.Look input = look;
         long sampled = System.nanoTime();
-        View.Turn preview = input == null || !normal ? null : input.preview(current.view, before.view, sampled, settings.camera);
-        var motion = trajectory.evaluate(current.view, before.view, target, stationary && preview == null ? 0 : settings.camera, preview, nativeFrame);
+        View.Turn preview = input == null || !normal ? null : input.preview(current.view, before.view, sampled, 100);
+        var motion = trajectory.evaluate(current.view, before.view, target, stationary && preview == null ? 0 : 100, preview, nativeFrame);
         float phase = motion.phase();
         View.Turn turn = motion.applied();
         if (scanning && output.warp().scanReady()) {
@@ -187,7 +187,7 @@ final class Presenter implements Runnable {
             scanning = false;
         }
         boolean offset = Math.abs(turn.yaw()) + Math.abs(turn.pitch()) > .0001f;
-        boolean translated = current.follows(before) && settings.depth && current.surface != 0 && settings.camera != 0
+        boolean translated = current.follows(before) && current.surface != 0
                 && current.view.distance(before.view) > .00015;
         boolean scene = stationary && phase != 0 && (sceneChanged || scanning || phase < 0 && settings.portals);
         boolean warp = offset || translated && phase != 0 || scene;

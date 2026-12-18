@@ -186,7 +186,6 @@ public final class Display {
     public static void map(GuiGraphics graphics, int left, int top, int size, float angle) {
         if (active == null || active.writing == null) return;
         Snapshot frame = active.writing;
-        if (!frame.settings.minimap || frame.settings.mapStrength == 0) return;
         float scale = (float)Minecraft.getInstance().getWindow().getGuiScale();
         graphics.flush();
         active.layer(new Layer.Pose(Layer.Type.MAP, (left + size * .5f) * scale, frame.height - (top + size * .5f) * scale,
@@ -195,8 +194,6 @@ public final class Display {
 
     public static void transition(GuiGraphics graphics, boolean book, float left, float top, float scale, float opacity) {
         if (active == null || active.writing == null) return;
-        var settings = active.writing.settings;
-        if (settings.guiStrength == 0 || !(book ? settings.book : settings.menus)) return;
         float units = (float)Minecraft.getInstance().getWindow().getGuiScale();
         graphics.flush();
         active.layer(new Layer.Pose(book ? Layer.Type.BOOK : Layer.Type.MENU, left * units, top * units,
@@ -263,8 +260,8 @@ public final class Display {
 
     private void sample(Minecraft game, Matrix4f projection) {
         Settings settings = Settings.current();
-        if (!settings.enabled || settings.nativeOnly) {
-            reason = settings.enabled ? "A/B native" : "Disabled";
+        if (!settings.enabled) {
+            reason = "Disabled";
             failed = false;
             return;
         }
@@ -282,7 +279,6 @@ public final class Display {
             refreshAt = now + 500_000_000L;
         }
         target = settings.effectiveTarget(refresh, output.interval != 0);
-        if (target <= 0) { reason = "Frame cap"; return; }
         reason = "Resize";
         var camera = game.gameRenderer.getMainCamera();
         var position = camera.getPosition();
@@ -327,7 +323,7 @@ public final class Display {
             var game = Minecraft.getInstance();
             var player = game.player;
             writing.tracks.reset(view);
-            if (surface != 0 && writing.settings.objects && writing.settings.depth && game.level != null) {
+            if (surface != 0 && writing.settings.objects && game.level != null) {
                 writing.tracks.capture(view, game.level.entitiesForRendering(),
                         game.options.getCameraType().isFirstPerson() ? game.getCameraEntity() : null, partial);
             }
@@ -377,7 +373,7 @@ public final class Display {
                 try { writing.finish(target, sequence); }
                 finally { if (compositeTimer != null) compositeTimer.end(); }
                 writing.captureCpu += System.nanoTime() - start;
-                FrameMeter.INSTANCE.state(surface != 0 && writing.settings.depth ? switch (writing.settings.mode) {
+                FrameMeter.INSTANCE.state(surface != 0 ? switch (writing.settings.mode) {
                     case AUTO -> "Auto";
                     case PREDICT -> "Predict";
                     case INTERPOLATE -> "Blend";

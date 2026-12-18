@@ -85,8 +85,7 @@ final class Warp implements AutoCloseable {
     void scan(Snapshot source, Snapshot before) { solve(source, before, true); }
 
     private void solve(Snapshot source, Snapshot before, boolean stationary) {
-        boolean match = source.settings.objects && source.settings.depth && source.surface != 0
-                && before.surface != 0 && source.follows(before) && source.settings.objectStrength > 0;
+        boolean match = source.settings.objects && source.surface != 0 && before.surface != 0 && source.follows(before);
         if (source.id == fieldId || !stationary && !match) return;
         if (refinement == null) refinement = new Refinement();
         bind(source, before);
@@ -125,10 +124,9 @@ final class Warp implements AutoCloseable {
         }
         var current = layer.pose;
         var prior = rotate ? current : before.layer.pose;
-        var options = source.settings;
-        float amount = options.guiStrength * fraction / 100f;
-        float angle = (rotate ? -turn.yaw() : View.delta(prior.rotation(), current.rotation()) * fraction) * options.mapStrength / 100f;
-        float radians = (float)Math.toRadians(rotate ? angle : Math.max(-options.mapClamp, Math.min(options.mapClamp, angle)));
+        float amount = fraction;
+        float angle = rotate ? -turn.yaw() : View.delta(prior.rotation(), current.rotation()) * fraction;
+        float radians = (float)Math.toRadians(rotate ? angle : Math.max(-8, Math.min(8, angle)));
         float scale = Math.max(.001f, current.scale() + amount * (current.scale() - prior.scale()));
         float opacity = current.opacity() + (current.opacity() - prior.opacity()) * amount;
         if (current.type() == Layer.Type.MENU) opacity = (float)(current.opacity() * Math.pow(current.opacity() / prior.opacity(), amount));
@@ -142,10 +140,10 @@ final class Warp implements AutoCloseable {
 
     void draw(Snapshot source, Snapshot before, float fraction, boolean worldMotion, View.Turn preview) {
         var options = source.settings;
-        View.Turn turn = preview == null ? source.view.turn(before.view, fraction * options.camera / 100f) : preview;
+        View.Turn turn = preview == null ? source.view.turn(before.view, fraction) : preview;
         boolean stationary = worldMotion && source.id == sceneId && Math.abs(turn.yaw()) + Math.abs(turn.pitch()) < .001f;
         float advance = worldMotion && source.follows(before) && source.view.distance(before.view) > .00001
-                ? fraction * options.camera / 100f : 0;
+                ? fraction : 0;
         var reprojection = source.view.sourceFromTarget(turn);
         bind(source, before);
         int groups = worldMotion ? source.handGroups(before) : 0;
@@ -162,13 +160,13 @@ final class Warp implements AutoCloseable {
         glBindTexture(GL_TEXTURE_2D, refine ? refinement.drift : source.world);
         glActiveTexture(GL_TEXTURE5);
         glBindTexture(GL_TEXTURE_2D, refine ? refinement.texture : source.world);
-        glUniform3f(movement, refine ? options.objectStrength / 100f : 0f, worldMotion ? fraction : 0,
-                stationary ? 1 : !worldMotion || light && !refine || !options.objects && options.repair == 0 && options.history == 0 ? -1 : 0);
-        glUniform4f(timing, advance, options.maxMotion, options.depthTolerance / 100f, light ? 0 : options.edge);
-        glUniform4i(policy, source.surface == 0 ? 0 : options.depth && source.follows(before) ? 2 : 1, options.debug.ordinal(), groups,
+        glUniform3f(movement, refine ? .85f : 0f, worldMotion ? fraction : 0,
+                stationary ? 1 : !worldMotion || (light || !options.repair) && !refine ? -1 : 0);
+        glUniform4f(timing, advance, Settings.residualLimit(source.height), Refinement.DEPTH_TOLERANCE, light ? 0 : options.edge);
+        glUniform4i(policy, source.surface == 0 ? 0 : source.follows(before) ? 2 : 1, options.debug.ordinal(), groups,
                 options.portals && source.follows(before) && before.surface != 0 ? 1 : 0);
-        glUniform4f(protection, options.reactive ? 1 : 0, options.distant ? 1 : 0, options.transparency / 100f, options.particles / 100f);
-        glUniform2f(weights, light ? 0 : options.repair / 100f, options.history / 100f);
+        glUniform4f(protection, 1, 1, .7f, .75f);
+        glUniform2f(weights, light || !options.repair ? 0 : .75f, options.repair ? .8f : 0);
         try (var stack = MemoryStack.stackPush()) {
             glUniformMatrix4fv(transform, false, reprojection.get(stack.mallocFloat(16)));
             glUniformMatrix4fv(priorTransform, false, before.view.sourceFromTarget(source.view, -1).get(stack.mallocFloat(16)));

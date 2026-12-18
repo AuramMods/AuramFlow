@@ -40,10 +40,10 @@ final class Snapshot {
     }
 
     boolean moving(Snapshot before, float change) {
-        if (!compatible(before) || settings.camera == 0) return false;
-        float scale = Math.abs(change) * settings.camera / 100f;
+        if (!compatible(before)) return false;
+        float scale = Math.abs(change);
         return view.pixels(before.view, scale, height) >= 0.015f
-                || surface != 0 && settings.depth && view.distance(before.view) * scale > 0.00015;
+                || surface != 0 && view.distance(before.view) * scale > 0.00015;
     }
 
     void begin(RenderTarget target, View view, Settings settings, int fps, int motion, int pipeline, long id) {
