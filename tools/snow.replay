@@ -1,0 +1,29 @@
+focus
+vsync true
+fov 75
+sweep 20 0 0
+open
+preset=BALANCED
+target=120
+native_only=false
+apply
+close
+wait 24
+dump spansnow
+dump spansnow2
+pan 20 65 -30
+dump spansnowpan
+sweep 20 0 0
+open
+debug=MATERIAL
+apply
+close
+dump anywet
+open
+debug=NORMAL
+objects=false
+apply
+close
+dump spansnowoff
+sweep 0 0 0
+blur

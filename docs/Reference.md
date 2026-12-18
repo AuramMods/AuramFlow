@@ -6,17 +6,21 @@ Run from AuramFlow with JDK 17, a desktop GL context, the pack dependencies used
 results=$(mktemp -d)
 ./gradlew reference --args="$results/smoke direct AUTO quick 320"
 python3 tools/reference.py "$results/smoke"
-for variant in direct off light clamp hold; do
-  ./gradlew reference --args="$results/$variant $variant AUTO full 320"
+for variant in direct off optical light clamp hold; do
+  ./gradlew reference --args="$results/$variant $variant AUTO full 640 6"
 done
-python3 tools/reference.py "$results"/{direct,off,light,clamp,hold}
-./gradlew reference --args="$results/cost direct AUTO timing 1280"
-python3 tools/reference.py "$results/cost"
+python3 tools/reference.py "$results"/{direct,off,optical,light,clamp,hold}
+for variant in direct light off; do
+  ./gradlew reference --args="$results/cost-$variant $variant AUTO timing 1280 6"
+done
+python3 tools/reference.py "$results"/cost-*
 ```
 
 Use a separate directory per run. `quick` runs four scenes. `full` adds a mixed scene at three refresh rates, a reversal, a source interruption and a portal fixture. Allow about 600 MiB per full 320-wide run. `timing` skips readbacks and truth, uses the same GL shaders and reports available asynchronous GPU samples, not panel cadence. Repeat at a common width and compare medians; the first pair can include shader initialization. Specify a final spacing argument, for example `... timing 1280 4`, for the search density experiment. Use `PREDICT`, `AUTO`, `INTERPOLATE` respectively for zero, up to one refresh, or up to one source gap (50 ms maximum) of intentional delay. Compare variants at the same mode. The signed deadline minus sample is in `bufferMs`; the simulated submit lag is zero. These measurements exclude real rendering, the desktop compositor and input latency.
 
 The CPU fixture evaluates a fixed perspective, camera and analytic materials at explicit nanosecond times. There is no random state, TAA, simulation tick, exposure adaptation, shader clock or mouse input. Only the two latest real snapshots reach `Trajectory`, `Warp`, surface matching, hand reconstruction and composition. At 60→360, source times fall on every sixth reference tick. The harness renders the separate answer at the *requested* time after synthesis. A second image is the latest real frame. The answer's material labels live in its alpha channel, never in the solver. This grades the estimator and shader under known inputs, not the presenter, query readiness, actual game materials or gameplay. Use the isolated game runs alongside it. `off` disables object and hand estimation, `light` selects the low-cost shader path, `hold` deliberately freezes each source, `clamp` reproduces the old 15.94° pre-phase restriction, not the entire historical release. To compare the old search, run this same fixture at its introduction commit.
+
+`optical` omits entity transform hints while keeping image matching. The full run also tests rain, snow and a 330°/s pan with moving foregrounds. Allow about 3 GiB per 640-wide variant. Repeat `direct` at width 1280 and compare `PREDICT` and `INTERPOLATE` at width 640 with the same spacing. For the previous single-direction search use commit `4d7e2f3`, width 320, and compare only common fixtures.
 
 ## Denominators and exclusions
 
@@ -25,3 +29,52 @@ The CPU fixture evaluates a fixed perspective, camera and analytic materials at 
 - The full fixture cycles 45, 72, 90, 53 and 67 real FPS. `interrupted` omits 83.33 ms of arrivals. `reverse` changes angular direction without warning. Motion after an unobserved reversal or outside a source's field of view is uncertain. Keep the errors rather than scoring against the predicted pose.
 
 For an isolated in-game input control, use FlowReplay at 20 real FPS, 120 target, `fov 110`, `freeze true`, `dump anyhold`, `aim false`, `flick 80 spancontrol`, `aim true`, `flick -80 spanreverse`, `flick 80 spanlate`, `flick -80 none`, `freeze false` during a 10-second recording. The first run suppresses only the mod's mouse notification. Minecraft processes both inputs normally. Run `python3 tools/aim.py <disposable-root>` to compare processed input against the first feasible late sample, new source and back-buffer differences. The forced render pause is 85 ms. Image readbacks perturb timing; use the `none` case for a timing-only proxy. For a spin use `pan 20 1000 -8`, `dump spanfast` and `python3 tools/turns.py <disposable-root>/minecraft spanfast` with the effective FOV and pitch. Multiple walls or a portal in the crop can confuse the single-edge tracker. Review all images.
+
+## Isolated game replay
+
+Use the pack's macOS runner from a terminal in AuramFlow. Set `PACK` to an Auram checkout with pack assets, `LIVE` to the Prism instance root (read-only inputs), `PRISM` to the PrismLauncher data directory, `WORLD` to a **throwaway** ShaderLab template and `JAVA_HOME` to JDK 17. The scripts replace blocks and teleport the test player. Never run them in a personal world. Keep the runner's focus isolation and mute enabled. See the pack's `tools/aurambliss-qa` instructions for setup.
+
+```sh
+export AURAM_MODS="$PACK/minecraft/mods"
+./gradlew test build reobfQaJar
+out=$(mktemp -d)
+version=$(sed -n 's/^modVersion=//p' gradle.properties)
+python3 "$PACK/tools/aurambliss-qa/build_probe.py" "$LIVE" "$out/probe.jar"
+installed=$(basename "$PACK"/minecraft/mods/AuramFlow-*.jar)
+cp "build/libs/AuramFlow-$version.jar" "$out/$installed"
+cp "build/qa/FlowReplay-$version.jar" "$out/FlowReplay.jar"
+echo "$out"
+python3 "$PACK/tools/aurambliss-qa/run.py" "$PACK" "$WORLD" \
+  --prism "$PRISM" --installer "$LIVE/forge-1.20.1-47.4.10-installer.jar" \
+  --java "$JAVA_HOME/bin/java" --work "$out/game" --full --no-dh --near-distance 4 \
+  --heap 20g --seconds 3 --timeout 900 --max-fps 120 --command-gap 0.65 --size 854x480 \
+  --probe "$out/probe.jar" --lifecycle "$PWD/tools/hand-portal.txt" \
+  --shader "$PACK/minecraft/shaderpacks/AuramBliss" --options "$LIVE/minecraft/shaderpacks/AuramBliss.txt" \
+  --mod "$out/$installed" --mod "$out/FlowReplay.jar"
+```
+
+In a second terminal here set `out` to the printed path. Start the controller once `$out/game/console.log` appears, **before** world entry. Wait for the runner to finish before analyzing. Use a new directory per run. To compare builds, substitute the desired production jar in the first `cp`, keeping the same destination name. The runner overlays exact filenames. A different name would load two copies. Use the same replay jar across runs.
+
+```sh
+python3 tools/replay.py "$out/game" tools/compare.replay
+python3 tools/evaluate.py "$out/game"
+python3 tools/aim.py "$out/game"
+python3 tools/turns.py "$out/game/minecraft" spanfast spanfast2 spanfast3 spanfast4 --pitch 5
+```
+
+`pan` uses elapsed time, degrees per second and starting yaw, unlike the per-render `sweep`. The time window runs strictly between the pan and next acknowledged command's source IDs, skipping the first 0.5 s. Exclude dumps, menu changes and startup. For each interval of length *dt*, count `max(0, round(dt × Hz) - 1)` gap slots. Useful coverage is non-hold intervals divided by the larger of (intervals + gaps) and rounded elapsed refreshes. A short interval cannot cancel a long one. This is a swap-return proxy, not measured scanout. `source` uses ID progression; `first` is submit to first use of a new ID; `age` includes reuse. Timing fields cover only the intersection with the 10-second export. Missing or zero GPU samples are unavailable. Use source IDs from `FLOW_OK` to bound `tools/timeline.py` for the frozen period.
+
+For separate functional captures, pair `hand-portal.txt` with `surfaces.replay`, `crossing.txt` with `crossing.replay`, and `lifecycle.txt` with `lifecycle.replay`. Use `snow.txt` with `snow.replay` in snowy weather. To force the snow branch in a warm cached climate for this fixture only, point `--shader` at a **disposable copy** of AuramBliss and return `vec2(0.0, weather.field.w)` from `auramPrecipitationAmounts` in its `shaders/lib/auram_rain.glsl`. Do not ship that override. Inspect the class masks before choosing crops. At 1708×960 the sample checks are:
+
+```sh
+python3 tools/surfaces.py "$hands" blade spanstrike
+python3 tools/surfaces.py "$hands" portal spanportal
+python3 tools/layers.py "$hands" spanmap 1552 156 120
+python3 tools/scene.py "$crossing" spancow --crop 560 409 1100 569
+python3 tools/scene.py "$crossing" spancow2 --crop 414 32 615 354
+python3 tools/scene.py "$crossing" spanrain --crop 95 10 395 388
+python3 tools/scene.py "$snow" spansnow --crop 400 48 1230 366
+python3 tools/contact.py "$hands" "$crossing" "$out/layers.webp" --snow "$snow"
+```
+
+Here `hands`, `crossing` and `snow` are each run's `game/minecraft` directory. Repeat across all spans, including `spanheld`, `spanportalheld`, `spanoff`, `spanrainoff` and `spansnowoff` with `--held`. The contact sheet selects the longest contiguous group sharing one real ID per span, not a timing sample. See [the candidate report](QA-1.0.5.md) for results and limits.

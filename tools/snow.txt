@@ -1,0 +1,14 @@
+server gamemode spectator @p
+server gamerule doDaylightCycle false
+server time set 6000
+server execute in minecraft:overworld run tp @p 3.5 123 -22.5 0 7
+server fill -14 122 -28 18 122 -1 minecraft:stone
+server fill -12 123 -11 17 134 -11 minecraft:black_concrete
+server gamemode creative @p
+server execute as @p run weather affect reset
+server execute as @p run weather affect humidity 100 16 180
+server execute as @p run weather affect pressure -100 16 180
+server execute as @p run weather affect wind 100 0 16 180
+wait 70
+snapshot pack=AuramBliss dimension=minecraft:overworld iris=true
+capture end
