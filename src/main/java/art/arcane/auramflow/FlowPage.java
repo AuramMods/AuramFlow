@@ -23,7 +23,7 @@ final class FlowPage implements OptionStorage<FlowPage> {
         var group = OptionGroup.createBuilder().setId(OptionIdentifier.create(AuramFlow.ID, "general"))
                 .add(toggle).build();
         event.addPage(new OptionPage(OptionIdentifier.create(AuramFlow.ID, "flow"),
-                Component.literal("AuramFlow"), ImmutableList.of(group)));
+                Component.literal("Frame Gen"), ImmutableList.of(group)));
     }
 
     @Override public FlowPage getData() { return this; }

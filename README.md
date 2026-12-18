@@ -4,7 +4,7 @@ Client-side frame presentation for Auram, targeting Minecraft 1.20.1, Forge 47.4
 
 ## Play
 
-Open **Options → Video Settings → AuramFlow**. **Frame generation** is on by default. Uncheck it and click **Apply** to compare Minecraft alone. **Undo** discards an unapplied change.
+Open **Options → Video Settings → AuramFlow → Frame Gen**. **Frame generation** is on by default. Uncheck it and click **Apply** to compare Minecraft alone. **Undo** discards an unapplied change.
 
 AuramFlow follows the display refresh rate (120 Hz if unavailable). Minecraft's FPS cap controls real rendering independently. At 20 real FPS on a 120 Hz screen, Flow aims to add five images per render. It stays ready while idle, which costs power. It cannot make Minecraft process input faster or guarantee every refresh on a busy GPU.
 

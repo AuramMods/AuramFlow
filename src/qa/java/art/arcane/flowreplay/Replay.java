@@ -193,7 +193,7 @@ public final class Replay {
             } else if (command.equals("open") || command.startsWith("open ")) {
                 var selection = EmbeddiumVideoOptionsScreen.class.getDeclaredField("tabFrameSelectedTab");
                 selection.setAccessible(true);
-                ((AtomicReference<Component>)selection.get(null)).set(Component.literal(command.equals("open") ? "AuramFlow" : command.substring(5)));
+                ((AtomicReference<Component>)selection.get(null)).set(Component.literal(command.equals("open") ? "Frame Gen" : command.substring(5)));
                 var monitor = game.getWindow().findBestMonitor();
                 if (monitor != null && monitor.getModeCount() > 0) {
                     game.setScreen(new SodiumOptionsGUI(null));
