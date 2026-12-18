@@ -1,5 +1,6 @@
 package art.arcane.auramflow.display;
 
+import art.arcane.auramflow.Settings;
 import org.lwjgl.system.MemoryStack;
 
 import java.io.IOException;
@@ -42,7 +43,7 @@ final class Warp implements AutoCloseable {
         return link("screen.vert", fragment);
     }
 
-    private static int link(String vertex, String fragment) {
+    static int link(String vertex, String fragment) {
         int program = glCreateProgram();
         try {
             attach(program, vertex, GL_VERTEX_SHADER);
@@ -83,13 +84,12 @@ final class Warp implements AutoCloseable {
     void scan(Snapshot source, Snapshot before) { solve(source, before, true); }
 
     private void solve(Snapshot source, Snapshot before, boolean stationary) {
-        boolean match = !light && source.settings.objects && source.settings.depth && source.surface != 0
+        boolean match = source.settings.objects && source.settings.depth && source.surface != 0
                 && before.surface != 0 && source.follows(before) && source.settings.objectStrength > 0;
         if (source.id == fieldId || !stationary && !match) return;
         if (refinement == null) refinement = new Refinement();
         bind(source, before);
-        refinement.search(source, before, stationary, match);
-        if (match) fieldId = source.id;
+        if (refinement.search(source, before, stationary, match, light)) fieldId = source.id;
         if (stationary) sceneId = source.id;
     }
 
@@ -156,7 +156,7 @@ final class Warp implements AutoCloseable {
         glViewport(0, 0, source.width, source.height);
         glUseProgram(program);
         layer(source, before, fraction, turn);
-        boolean refine = fieldId == source.id && (worldMotion || options.debug == art.arcane.auramflow.Settings.Debug.OBJECTS);
+        boolean refine = fieldId == source.id && (worldMotion || options.debug == Settings.Debug.OBJECTS);
         glActiveTexture(GL_TEXTURE5);
         glBindTexture(GL_TEXTURE_2D, refine ? refinement.texture : source.world);
         glUniform3f(movement, refine ? options.objectStrength / 100f : 0f, worldMotion ? fraction : 0,

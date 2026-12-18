@@ -9,6 +9,9 @@ final class Refinement implements AutoCloseable {
     private final int validate = Warp.link("validate.frag");
     private final int consensus = Warp.link("consensus.frag");
     private final int scene = Warp.link("scene.frag");
+    private final int bodies = Warp.link("bodies.vert", "bodies.frag");
+    private final int bounds = glGetUniformLocation(bodies, "bounds[0]");
+    private final int vectors = glGetUniformLocation(bodies, "vectors[0]");
     private final int scenePolicy = glGetUniformLocation(scene, "policy");
     private final int search = glGetUniformLocation(program, "search");
     private final int parameters = glGetUniformLocation(program, "parameters");
@@ -21,6 +24,7 @@ final class Refinement implements AutoCloseable {
     private final int backward = glGenTextures(), verified = glGenTextures();
     final int texture = glGenTextures();
     private int width, height, spacing;
+    private int fallback;
 
     Refinement() {
         for (int pass : new int[]{scene, program, validate, consensus}) {
@@ -29,9 +33,10 @@ final class Refinement implements AutoCloseable {
         }
     }
 
-    void search(Snapshot source, Snapshot before, boolean stationary, boolean match) {
+    boolean search(Snapshot source, Snapshot before, boolean stationary, boolean match, boolean light) {
         var options = source.settings;
-        int step = match ? options.spacing : 8;
+        fallback = source.world;
+        int step = options.spacing;
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
         try {
             glActiveTexture(GL_TEXTURE5);
@@ -45,7 +50,8 @@ final class Refinement implements AutoCloseable {
                 allocate(verified, spacing);
                 allocate(texture, spacing);
             }
-            if (match) solve(source, before);
+            if (match && !light) solve(source, before);
+            if (match) match = bodies(source, before, light) || !light;
             if (stationary) {
                 output(medium, 8, match ? texture : source.world);
                 glUseProgram(scene);
@@ -56,8 +62,25 @@ final class Refinement implements AutoCloseable {
                 glEndQuery(GL_SAMPLES_PASSED);
                 glFlush();
             }
+            return match;
         } finally {
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        }
+    }
+
+    private boolean bodies(Snapshot source, Snapshot before, boolean light) {
+        try (var stack = MemoryStack.stackPush()) {
+            var rectangles = stack.mallocFloat(Tracks.LIMIT * 4);
+            var motion = stack.mallocFloat(Tracks.LIMIT * 4);
+            int count = source.tracks.batch(before.tracks, source.view, width, height, source.settings.maxMotion, rectangles, motion);
+            if (count == 0) return false;
+            output(texture, spacing, 0);
+            if (light) glClearBufferfv(GL_COLOR, 0, stack.floats(0, 0, 0, 0));
+            glUseProgram(bodies);
+            glUniform4fv(bounds, rectangles.flip());
+            glUniform4fv(vectors, motion.flip());
+            glDrawArraysInstanced(GL_TRIANGLES, 0, 6, count);
+            return true;
         }
     }
 
@@ -103,7 +126,7 @@ final class Refinement implements AutoCloseable {
 
     private void output(int handle, int step, int input) {
         glActiveTexture(GL_TEXTURE5);
-        glBindTexture(GL_TEXTURE_2D, input);
+        glBindTexture(GL_TEXTURE_2D, input != 0 ? input : fallback);
         glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, handle, 0);
         glViewport(0, 0, (width + step - 1) / step, (height + step - 1) / step);
     }
@@ -126,6 +149,6 @@ final class Refinement implements AutoCloseable {
         glDeleteQueries(matches);
         glDeleteFramebuffers(target);
         for (int handle : new int[]{coarse, medium, backward, verified, texture}) glDeleteTextures(handle);
-        for (int pass : new int[]{consensus, validate, scene, program}) glDeleteProgram(pass);
+        for (int pass : new int[]{bodies, consensus, validate, scene, program}) glDeleteProgram(pass);
     }
 }

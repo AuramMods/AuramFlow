@@ -24,6 +24,6 @@ abstract class WorldMixin {
 
     @Inject(method = "render", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/RenderSystem;clear(IZ)V", remap = false, ordinal = 0))
     private void auramflow$world(float partial, long time, boolean render, CallbackInfo callback) {
-        Display.world();
+        Display.world(partial);
     }
 }

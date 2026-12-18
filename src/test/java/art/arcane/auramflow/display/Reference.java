@@ -176,6 +176,13 @@ public final class Reference {
         frame.hands = scene.equals("hand") || scene.equals("mixed") ? new Snapshot.Hands(1, 0) : null;
         float heading = yaw(scene, time);
         frame.view = new View(time, 1, heading, 0, heading, 0, 0, 0, 0, projection);
+        frame.tracks.reset(frame.view);
+        if (!variant.equals("optical") && (scene.equals("entity") || scene.equals("mixed"))) {
+            double focal = projection.m11() * 90;
+            double east = (160 - 127.5 - (time - START) * 380e-9) * 6 / focal;
+            frame.tracks.add(new Tracks.Body(42, new java.util.UUID(0,42), east, -13.5 * 6 / focal, 6,
+                    (float)(39 * 6 / focal), (float)(55 * 6 / focal)));
+        }
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, frame.world);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, image);

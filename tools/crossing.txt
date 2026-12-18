@@ -1,0 +1,26 @@
+server gamemode spectator @p
+server gamerule doDaylightCycle false
+server gamerule doWeatherCycle false
+server time set 6000
+server execute in minecraft:overworld run tp @p 3.5 123 -22.5 0 7
+server fill -14 122 -28 18 122 -1 minecraft:stone
+server fill -12 123 -11 17 134 -11 minecraft:white_concrete
+server fill 2 123 -17 2 124 -17 minecraft:oak_fence
+server fill 6 123 -17 6 123 -17 minecraft:iron_bars
+server summon minecraft:cow 3.5 123 -14 {NoAI:1b,Silent:1b}
+server setblock 8 123 -14 minecraft:campfire
+server setblock -2 123 -14 minecraft:soul_campfire
+server fill -4 123 -13 -3 125 -13 minecraft:cyan_stained_glass
+server setblock 9 123 -13 minecraft:water
+server gamemode creative @p
+server item replace entity @p weapon.mainhand with minecraft:diamond_sword
+server execute as @p run weather affect humidity -100 16 180
+snapshot pack=AuramBliss dimension=minecraft:overworld iris=true
+wait 50
+server execute as @p run weather affect reset
+server execute as @p run weather affect humidity 100 16 180
+server execute as @p run weather affect pressure -100 16 180
+server execute as @p run weather affect wind 100 0 16 180
+wait 65
+snapshot pack=AuramBliss dimension=minecraft:overworld iris=true
+capture end

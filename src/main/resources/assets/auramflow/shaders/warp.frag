@@ -227,18 +227,19 @@ void main() {
         vec4 matchData = texture(flow,sampleUV);
         bool entity = matchData.w > 0.0;
         bool structure = matchData.w < 0.0 && field.w == 1.0;
-        if ((entity || structure) && matchData.z <= field.z * (1.0 + timing.z)) {
+        float tolerance = matchData.w > 1.0 ? matchData.w - 1.0 : timing.z;
+        if ((entity || structure) && field.z >= matchData.z * (1.0 - tolerance)) {
             vec2 shift = matchData.xy * movement.x;
             vec2 corrected = sampleUV + shift * movement.y;
             vec4 moved = texture(surface,corrected);
-            if (inside(corrected) && moved.w == (entity ? 4.0 : 1.0) && abs(moved.z - matchData.z) < timing.z * matchData.z) {
+            if (inside(corrected) && moved.w == (entity ? 4.0 : 1.0) && abs(moved.z - matchData.z) < tolerance * matchData.z) {
                 sampleUV = corrected;
                 residual = shift;
                 field = moved;
-            } else if (entity && field.w == 4.0 && moved.z > field.z && moved.w > 0.0 && moved.w < 4.0 && weights.x > 0.0) {
+            } else if (entity && field.w == 4.0 && moved.z > field.z && moved.w > 0.0 && moved.w < 4.0) {
                 vec2 revealed = sampleUV + field.xy;
                 vec4 past = texture(priorSurface,revealed);
-                if (inside(revealed) && past.w == moved.w && abs(past.z-moved.z) < timing.z*moved.z && policy.y == 0) {
+                if (weights.x > 0.0 && inside(revealed) && past.w == moved.w && abs(past.z-moved.z) < timing.z*moved.z && policy.y == 0) {
                     color = vec4(compose(size,texture(history,revealed).rgb,original,finalPixel),1.0);
                     return;
                 }

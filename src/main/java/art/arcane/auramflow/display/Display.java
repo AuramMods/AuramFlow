@@ -294,11 +294,11 @@ public final class Display {
         if (aimSource == null) releaseMouse();
     }
 
-    public static void world() {
-        if (active != null && active.view != null) active.capture(Minecraft.getInstance().getMainRenderTarget());
+    public static void world(float partial) {
+        if (active != null && active.view != null) active.capture(Minecraft.getInstance().getMainRenderTarget(), partial);
     }
 
-    private void capture(RenderTarget targetBuffer) {
+    private void capture(RenderTarget targetBuffer, float partial) {
         if (presenter != null && presenter.failed) {
             failed = true;
             return;
@@ -324,9 +324,14 @@ public final class Display {
             }
             try { writing.begin(targetBuffer, view, Settings.current(), target, surface, pipeline, sequence + 1); }
             finally { if (captureTimer != null) captureTimer.end(); }
-            writing.captureCpu = System.nanoTime() - start;
             var game = Minecraft.getInstance();
             var player = game.player;
+            writing.tracks.reset(view);
+            if (surface != 0 && writing.settings.objects && writing.settings.depth && game.level != null) {
+                writing.tracks.capture(view, game.level.entitiesForRendering(),
+                        game.options.getCameraType().isFirstPerson() ? game.getCameraEntity() : null, partial);
+            }
+            writing.captureCpu = System.nanoTime() - start;
             writing.hands = surface != 0 && writing.settings.hands && player != null && game.getCameraEntity() == player
                     && game.options.getCameraType().isFirstPerson() && !game.options.hideGui
                     ? new Snapshot.Hands(Item.getId(player.getMainHandItem().getItem()), Item.getId(player.getOffhandItem().getItem())) : null;
