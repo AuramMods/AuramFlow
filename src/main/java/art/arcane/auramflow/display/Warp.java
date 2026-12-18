@@ -79,20 +79,18 @@ final class Warp implements AutoCloseable {
 
     void light(boolean light) { this.light = light; }
 
-    void prepare(Snapshot source, Snapshot before) {
-        if (light || source.id == fieldId || !source.settings.objects || !source.settings.depth || source.surface == 0
-                || !source.follows(before) || source.settings.objectStrength == 0) return;
-        if (refinement == null) refinement = new Refinement();
-        bind(source, before);
-        refinement.search(source, false, false, false);
-        fieldId = source.id;
-    }
+    void prepare(Snapshot source, Snapshot before) { solve(source, before, false); }
+    void scan(Snapshot source, Snapshot before) { solve(source, before, true); }
 
-    void scan(Snapshot source, Snapshot before) {
+    private void solve(Snapshot source, Snapshot before, boolean stationary) {
+        boolean match = !light && source.settings.objects && source.settings.depth && source.surface != 0
+                && before.surface != 0 && source.follows(before) && source.settings.objectStrength > 0;
+        if (source.id == fieldId || !stationary && !match) return;
         if (refinement == null) refinement = new Refinement();
         bind(source, before);
-        refinement.search(source, true, light, source.handGroups(before) != 0);
-        sceneId = source.id;
+        refinement.search(source, before, stationary, match);
+        if (match) fieldId = source.id;
+        if (stationary) sceneId = source.id;
     }
 
     boolean scanReady() { return refinement.ready(); }
@@ -144,7 +142,7 @@ final class Warp implements AutoCloseable {
     void draw(Snapshot source, Snapshot before, float fraction, boolean worldMotion, View.Turn preview) {
         var options = source.settings;
         View.Turn turn = preview == null ? source.view.turn(before.view, fraction * options.camera / 100f) : preview;
-        boolean stationary = worldMotion && fraction < 0 && source.id == sceneId && Math.abs(turn.yaw()) + Math.abs(turn.pitch()) < .001f;
+        boolean stationary = worldMotion && source.id == sceneId && Math.abs(turn.yaw()) + Math.abs(turn.pitch()) < .001f;
         float advance = worldMotion && source.follows(before) && source.view.distance(before.view) > .00001
                 ? fraction * options.camera / 100f : 0;
         var reprojection = source.view.sourceFromTarget(turn);
@@ -158,11 +156,11 @@ final class Warp implements AutoCloseable {
         glViewport(0, 0, source.width, source.height);
         glUseProgram(program);
         layer(source, before, fraction, turn);
-        boolean refine = !light && fieldId == source.id;
+        boolean refine = fieldId == source.id && (worldMotion || options.debug == art.arcane.auramflow.Settings.Debug.OBJECTS);
         glActiveTexture(GL_TEXTURE5);
-        glBindTexture(GL_TEXTURE_2D, refine || stationary ? refinement.texture : source.world);
-        glUniform3f(movement, refine || stationary ? options.objectStrength / 100f : 0f, worldMotion ? fraction : 0,
-                stationary ? 1 : !worldMotion || light || !options.objects && options.repair == 0 && options.history == 0 ? -1 : 0);
+        glBindTexture(GL_TEXTURE_2D, refine ? refinement.texture : source.world);
+        glUniform3f(movement, refine ? options.objectStrength / 100f : 0f, worldMotion ? fraction : 0,
+                stationary ? 1 : !worldMotion || light && !refine || !options.objects && options.repair == 0 && options.history == 0 ? -1 : 0);
         glUniform4f(timing, advance, options.maxMotion, options.depthTolerance / 100f, light ? 0 : options.edge);
         glUniform4i(policy, source.surface == 0 ? 0 : options.depth && source.follows(before) ? 2 : 1, options.debug.ordinal(), groups,
                 options.portals && source.follows(before) && before.surface != 0 ? 1 : 0);

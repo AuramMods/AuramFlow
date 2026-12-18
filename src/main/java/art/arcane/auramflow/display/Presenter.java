@@ -189,7 +189,7 @@ final class Presenter implements Runnable {
         boolean offset = Math.abs(turn.yaw()) + Math.abs(turn.pitch()) > .0001f;
         boolean translated = current.follows(before) && settings.depth && current.surface != 0 && settings.camera != 0
                 && current.view.distance(before.view) > .00015;
-        boolean scene = stationary && phase < 0 && (sceneChanged || scanning);
+        boolean scene = stationary && phase != 0 && (sceneChanged || scanning || phase < 0 && settings.portals);
         boolean warp = offset || translated && phase != 0 || scene;
         boolean changed = offset && motion.rotated() || (translated || scene && sceneChanged) && (fresh || phase != lastPrediction);
         if (fresh && !warp && normal) {

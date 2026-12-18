@@ -82,10 +82,6 @@ vec3 compose(vec2 size, vec3 result, vec3 original, vec3 finalPixel) {
     return clamp(mix(background, content, pose.w), 0.0, 1.0);
 }
 
-bool holdScene(float kind) {
-    return locked(kind) || (kind == 5.0 && protection.x > 0.0);
-}
-
 vec3 composeHand(vec2 size, vec3 hand, vec3 original, vec3 finalPixel) {
     if (peak(abs(finalPixel - original)) > .001) {
         float shade = dot(original,finalPixel) / max(.0001,dot(original,original));
@@ -142,7 +138,7 @@ vec3 portalSample(vec4 base, vec4 seed, vec2 rotation, vec2 size, vec3 original)
     if (movement.z > 0.0) {
         vec4 prior = texture(priorSurface,uv);
         if (prior.w != 9.0 || prior.z != base.z) return original;
-        return mix(original,texture(history,uv).rgb,-movement.y);
+        return mix(original,texture(history,uv).rgb,clamp(-movement.y,0.0,1.0));
     }
     vec2 shift = rotation;
     if (policy.x == 2 && seed.w == 9.0) {
@@ -154,24 +150,6 @@ vec3 portalSample(vec4 base, vec4 seed, vec2 rotation, vec2 size, vec3 original)
     if (field.w == 9.0 && (field.z == 0.0 || (base.w == 9.0 && field.z != base.z)
             || (seed.w == 9.0 && field.z != seed.z))) return original;
     return texture(world,point).rgb;
-}
-
-vec3 sceneSample(vec3 original, vec4 base) {
-    if (policy.x > 0 && (holdScene(base.w) || holdScene(texture(priorSurface,uv).w))) return original;
-    float phase = 1.0 + movement.y;
-    vec3 past = texture(history,uv).rgb;
-    vec3 blend = mix(past,original,phase);
-    vec3 matchData = texture(flow,uv).xyz;
-    if (matchData.z < .45 || movement.x == 0.0) return blend;
-    vec2 shift = matchData.xy * movement.x;
-    vec2 later = uv - shift * (1.0-phase);
-    vec2 earlier = uv + shift * phase;
-    if (!inside(later) || !inside(earlier)) return blend;
-    if (policy.x > 0 && (holdScene(texture(surface,later).w) || holdScene(texture(priorSurface,earlier).w))) return blend;
-    vec3 forward = texture(history,earlier).rgb;
-    vec3 backward = texture(world,later).rgb;
-    float improvement = peak(abs(original-past)) - peak(abs(forward-backward));
-    return mix(blend, mix(forward,backward,phase), smoothstep(.005,.055,improvement) * matchData.z);
 }
 
 void main() {
@@ -200,8 +178,8 @@ void main() {
             return;
         }
     }
-    if (movement.z > 0.0) {
-        color = vec4(compose(size,sceneSample(original,base),original,finalPixel),1.0);
+    if (movement.z > 0.0 && movement.x == 0.0 && policy.y == 0) {
+        color = vec4(compose(size,original,original,finalPixel),1.0);
         return;
     }
     vec2 sampleUV = uv + rotation;
@@ -214,7 +192,7 @@ void main() {
     }
     float confidence = 1.0;
     vec4 field = base;
-    if (policy.x > 0) {
+    if (policy.x > 0 && movement.z <= 0.0) {
         vec4 seed = texture(surface, sampleUV);
         sampleUV = uv + displacement(seed, sampleUV, rotation, size);
         field = texture(surface, sampleUV);
@@ -245,7 +223,7 @@ void main() {
         if (locked(base.w) || locked(field.w) || locked(seed.w)) confidence = 0.0;
     }
     vec2 residual = vec2(0);
-    if (movement.x > 0.0 && confidence > 0.0 && field.w <= 4.0) {
+    if (movement.x > 0.0 && confidence > 0.0 && field.w > 0.0 && field.w <= 4.0) {
         vec4 matchData = texture(flow,sampleUV);
         bool entity = matchData.w > 0.0;
         bool structure = matchData.w < 0.0 && field.w == 1.0;
@@ -253,11 +231,17 @@ void main() {
             vec2 shift = matchData.xy * movement.x;
             vec2 corrected = sampleUV + shift * movement.y;
             vec4 moved = texture(surface,corrected);
-            if (moved.w == (entity ? 4.0 : 1.0) && abs(moved.z - matchData.z) < timing.z * matchData.z) {
+            if (inside(corrected) && moved.w == (entity ? 4.0 : 1.0) && abs(moved.z - matchData.z) < timing.z * matchData.z) {
                 sampleUV = corrected;
                 residual = shift;
                 field = moved;
-            } else if (entity && field.w == 4.0 && moved.z > field.z && moved.w < 5.0 && weights.x > 0.0) {
+            } else if (entity && field.w == 4.0 && moved.z > field.z && moved.w > 0.0 && moved.w < 4.0 && weights.x > 0.0) {
+                vec2 revealed = sampleUV + field.xy;
+                vec4 past = texture(priorSurface,revealed);
+                if (inside(revealed) && past.w == moved.w && abs(past.z-moved.z) < timing.z*moved.z && policy.y == 0) {
+                    color = vec4(compose(size,texture(history,revealed).rgb,original,finalPixel),1.0);
+                    return;
+                }
                 sampleUV = corrected;
                 field = moved;
             }
@@ -266,7 +250,7 @@ void main() {
     vec3 result = texture(world, sampleUV).rgb;
     if (!inside(sampleUV) || (policy.x > 0 && confidence > 0.0
             && (protectedEdge(sampleUV) || protectedEdge(uv)))) confidence = 0.0;
-    if (movement.y < 0.0 && policy.x == 2 && field.w > 0.0 && field.w < 8.0) {
+    if (movement.y < 0.0 && movement.z <= 0.0 && policy.x == 2 && field.w > 0.0 && field.w < 8.0) {
         vec2 prior = sampleUV + field.xy + residual;
         vec4 older = texture(priorSurface, prior);
         vec3 past = texture(history, prior).rgb;
