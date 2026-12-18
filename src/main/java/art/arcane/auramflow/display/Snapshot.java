@@ -10,6 +10,7 @@ final class Snapshot {
     int surface, pipeline;
     private int reader;
     long id, submitted, fence, renderStart;
+    long ready, copyCost, captureCpu;
     int fps;
     Settings settings;
     View view;
@@ -133,6 +134,16 @@ final class Snapshot {
             Display.awaitGpu(fence);
             fence = 0;
         }
+    }
+
+    boolean completed() {
+        int result = glClientWaitSync(fence, 0, 0);
+        if (result == GL_TIMEOUT_EXPIRED) return false;
+        if (result == GL_WAIT_FAILED) throw new IllegalStateException("Cannot check snapshot fence");
+        glDeleteSync(fence);
+        fence = 0;
+        ready = System.nanoTime();
+        return true;
     }
 
     void close() {

@@ -79,7 +79,7 @@ final class Warp implements AutoCloseable {
 
     void light(boolean light) { this.light = light; }
 
-    private void prepare(Snapshot source, Snapshot before) {
+    void prepare(Snapshot source, Snapshot before) {
         if (light || source.id == fieldId || !source.settings.objects || !source.settings.depth || source.surface == 0
                 || !source.follows(before) || source.settings.objectStrength == 0) return;
         if (refinement == null) refinement = new Refinement();
@@ -148,7 +148,6 @@ final class Warp implements AutoCloseable {
         float advance = worldMotion && source.follows(before) && source.view.distance(before.view) > .00001
                 ? fraction * options.camera / 100f : 0;
         var reprojection = source.view.sourceFromTarget(turn);
-        if (!stationary && (worldMotion || options.debug == art.arcane.auramflow.Settings.Debug.OBJECTS)) prepare(source, before);
         bind(source, before);
         int groups = worldMotion ? source.handGroups(before) : 0;
         glActiveTexture(GL_TEXTURE8);

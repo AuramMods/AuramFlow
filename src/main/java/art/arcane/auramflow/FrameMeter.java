@@ -7,6 +7,11 @@ public final class FrameMeter {
                          float requestedYaw, float requestedPitch, float appliedYaw, float appliedPitch,
                          float projectionX, float projectionY) {}
     private Motion motion;
+    public record Timing(long deadlineNanos, long startNanos, long drawEndNanos, long swapNanos, long readyNanos,
+                         long copyCpuNanos, long copyGpuNanos, long pairGpuNanos, long drawGpuNanos, long blitGpuNanos,
+                         long parkedNanos, long notReady, long discarded, long missed, long leadNanos, String reason) {}
+    private Timing timing;
+    public void timing(Timing timing) { this.timing = timing; }
 
     public boolean recording() { return Feedback.active() != null; }
     public void motion(Motion motion) { this.motion = motion; }
@@ -55,8 +60,9 @@ public final class FrameMeter {
         swapped(now, kind);
         Feedback capture = Feedback.active();
         if (capture != null) capture.add(now, kind, id, submitted, camera, phase, status, target, refresh, tier,
-                gpuNanos, produced, dropped, failed, late, motion);
+                gpuNanos, produced, dropped, failed, late, motion, timing);
         motion = null;
+        timing = null;
     }
 
     public synchronized void swapped(long now, Kind kind) {

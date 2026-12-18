@@ -32,14 +32,15 @@ def report(swaps):
     real = [row for row in swaps if row.kind == "REAL"]
     pairs = list(zip(swaps, swaps[1:]))
     intervals = [right.nanos - left.nanos for left, right in pairs]
-    drops = sum(max(0, right.source - left.source - 1) for left, right in zip(real, real[1:]))
+    drops = sum(max(0, right.source - left.source - 1) for left, right in pairs)
+    fresh = [right for left, right in pairs if right.source != left.source]
     duplicates = sum(right.kind != 'REPEAT' and left.source == right.source and left.phase == right.phase for left, right in pairs)
     print(f"{duration:.2f}s, source IDs {swaps[0].source}..{swaps[-1].source}, "
           f"{sum(counts.values()) / duration:.1f} swaps/s, {(counts['REAL'] + counts['GENERATED']) / duration:.1f} FPS: "
           f"{counts['GENERATED'] / duration:.1f}G / {counts['REAL'] / duration:.1f}R, "
-          f"{counts['REPEAT'] / duration:.1f}H, {drops} missing real IDs, {duplicates} duplicate phases")
+          f"{counts['REPEAT'] / duration:.1f}H, {len(fresh)/duration:.1f} new sources/s, {drops} missing IDs, {duplicates} duplicate phases")
     print(f"p50/95/99 ms: intervals {stats(intervals)}, "
-          f"submit-to-real-swap {stats([row.nanos - row.submitted for row in real])}, "
+          f"submit-to-first-use {stats([row.nanos - row.submitted for row in fresh])}, "
           f"generated source age {stats([row.nanos - row.submitted for row in swaps if row.kind == 'GENERATED'])}")
     if duplicates or min(intervals) <= 0:
         raise ValueError("Inspect repeated phases or nonmonotonic timestamps")

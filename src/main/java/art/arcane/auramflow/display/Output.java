@@ -17,6 +17,8 @@ final class Output {
     private int appliedInterval = Integer.MIN_VALUE;
     private Warp warp;
     final GpuTimer timer = new GpuTimer();
+    final GpuTimer reconstruction = new GpuTimer();
+    final GpuTimer blit = new GpuTimer();
 
     Warp warp() {
         if (warp == null) warp = new Warp();
@@ -94,6 +96,8 @@ final class Output {
 
     void close() {
         timer.close();
+        reconstruction.close();
+        blit.close();
         if (warp != null) warp.close();
         glDeleteFramebuffers(read);
     }

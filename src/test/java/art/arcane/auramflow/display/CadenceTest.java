@@ -11,6 +11,42 @@ import static art.arcane.auramflow.display.Cadence.Action.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CadenceTest {
+    @ParameterizedTest @ValueSource(ints = {120, 144, 165, 240, 360})
+    void unfinishedOffersDoNotDelayFillsOrAccumulateCatchupWork(int hz) {
+        var clock = new Cadence();
+        clock.configure(hz);
+        long period = clock.period();
+        long now = 1_000_000_000L;
+        for (int slot = 0; slot < 90; slot++) {
+            boolean ready = slot % 6 == 0;
+            assertEquals(ready ? REAL : FILL, clock.choose(now, ready, slot % 6 * period));
+            clock.completed(now, now - clock.lead(), now, now + 1, period / 3, false);
+            now += period;
+            assertEquals(now, clock.deadline());
+            assertTrue(clock.lead() > 0 && clock.lead() <= period / 3);
+            assertEquals(WAIT, clock.choose(clock.wake() - 1, true, 0));
+        }
+        assertEquals(0, clock.misses());
+        clock.completed(now, now, now, now + 3 * period, period, true);
+        assertEquals(3, clock.misses());
+        assertTrue(clock.pacedSwap());
+        assertTrue(clock.deadline() >= now + 3 * period + period / 2);
+        assertEquals(IDLE, clock.choose(now + Cadence.STALL, false, Cadence.STALL));
+        assertEquals(REAL, clock.choose(now + Cadence.STALL, true, Cadence.STALL));
+        clock.configure(hz + 1);
+        assertEquals(0, clock.lead());
+        assertFalse(clock.pacedSwap());
+    }
+
+    @Test void persistentPressureBacksOffThenRecovers() {
+        var load = new LoadControl();
+        for (long now : new long[]{1, 2, 500_000_003, 500_000_004}) load.observe(now, 10, 9, false);
+        assertEquals(LoadControl.Tier.LIGHT, load.tier(1_200_000_000));
+        assertEquals("gpu", load.reason(1_200_000_000));
+        for (int step = 1; step < 20; step++) load.observe(1_300_000_000 + step, 10, 1, false);
+        assertEquals(LoadControl.Tier.FULL, load.tier(1_600_000_000));
+    }
+
     @Test void fasterNativeDoesNotCapOrDelayTheNextFill() {
         var clock = new Cadence();
         clock.configure(120);

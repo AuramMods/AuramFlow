@@ -25,6 +25,7 @@ public final class Display {
     private int width, height;
     private Presenter presenter;
     private Snapshot writing;
+    private GpuTimer captureTimer, compositeTimer;
     private View view;
     private long sequence, refreshAt;
     private int refresh, target;
@@ -302,7 +303,18 @@ public final class Display {
             return;
         }
         try {
-            writing.begin(targetBuffer, view, Settings.current(), target, surface, pipeline, sequence + 1);
+            if (FrameMeter.INSTANCE.recording() && captureTimer == null) {
+                captureTimer = new GpuTimer();
+                compositeTimer = new GpuTimer();
+            }
+            long start = System.nanoTime();
+            if (captureTimer != null && FrameMeter.INSTANCE.recording()) {
+                captureTimer.sample();
+                captureTimer.beginShared();
+            }
+            try { writing.begin(targetBuffer, view, Settings.current(), target, surface, pipeline, sequence + 1); }
+            finally { if (captureTimer != null) captureTimer.end(); }
+            writing.captureCpu = System.nanoTime() - start;
             var game = Minecraft.getInstance();
             var player = game.player;
             writing.hands = surface != 0 && writing.settings.hands && player != null && game.getCameraEntity() == player
@@ -340,7 +352,16 @@ public final class Display {
         if (writing != null && !failed && !presenter.failed && writing.width == width && writing.height == height
                 && target.viewWidth == width && target.viewHeight == height) {
             try {
-                writing.finish(target, sequence);
+                long start = System.nanoTime();
+                writing.copyCost = 0;
+                if (compositeTimer != null && FrameMeter.INSTANCE.recording()) {
+                    compositeTimer.sample();
+                    writing.copyCost = captureTimer.last() + compositeTimer.last();
+                    compositeTimer.beginShared();
+                }
+                try { writing.finish(target, sequence); }
+                finally { if (compositeTimer != null) compositeTimer.end(); }
+                writing.captureCpu += System.nanoTime() - start;
                 FrameMeter.INSTANCE.state(surface != 0 && writing.settings.depth ? switch (writing.settings.mode) {
                     case AUTO -> "Auto";
                     case PREDICT -> "Predict";
@@ -384,6 +405,8 @@ public final class Display {
     public static void close() {
         if (active == null) return;
         active.stop();
+        if (active.captureTimer != null) active.captureTimer.close();
+        if (active.compositeTimer != null) active.compositeTimer.close();
         active.output.attach();
         active.output.close();
         glfwDestroyWindow(active.producer);

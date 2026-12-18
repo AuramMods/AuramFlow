@@ -14,8 +14,7 @@ import static org.lwjgl.opengl.GL32C.*;
 
 final class Presenter implements Runnable {
     private final ArrayBlockingQueue<Snapshot> free = new ArrayBlockingQueue<>(4);
-    private record Offer(Snapshot frame, int fps) {}
-    private final AtomicReference<Offer> pending = new AtomicReference<>();
+    private final AtomicReference<Snapshot> pending = new AtomicReference<>();
     private final Thread thread = new Thread(this, "AuramFlow presenter");
     private final Output output;
     private final Cadence clock = new Cadence();
@@ -25,6 +24,9 @@ final class Presenter implements Runnable {
     private boolean sceneChanged;
     private boolean scanning;
     private Snapshot previous, current, held;
+    private Snapshot checking;
+    private long deferred, discarded, waitNanos;
+    private long pairGpu, drawGpu, blitGpu;
     volatile View.Look look;
     private final Trajectory trajectory = new Trajectory();
     private float lastPrediction;
@@ -50,10 +52,10 @@ final class Presenter implements Runnable {
     }
 
     void submit(Snapshot frame) {
-        Offer stale = pending.getAndSet(new Offer(frame, frame.fps));
+        Snapshot stale = pending.getAndSet(frame);
         if (stale != null) {
             FrameMeter.INSTANCE.drop();
-            discard(stale.frame);
+            discard(stale);
         }
         LockSupport.unpark(thread);
     }
@@ -64,12 +66,13 @@ final class Presenter implements Runnable {
         free.add(snapshot);
     }
 
-    private void measure(Snapshot frame, long now) {
-        long elapsed = output.timer.sample();
-        boolean late = now - frame.submitted > 2 * clock.period() || current != null && frame.id > current.id + 1;
-        if (late) FrameMeter.INSTANCE.late();
-        load.observe(now, clock.period(), elapsed, late);
-        var next = frame.settings.debug == Settings.Debug.NORMAL ? load.tier(now) : LoadControl.Tier.FULL;
+    private void measure(long now) {
+        drawGpu = output.timer.sample();
+        pairGpu = output.reconstruction.sample();
+        blitGpu = output.blit.sample();
+        long elapsed = drawGpu + blitGpu + pairGpu;
+        if (elapsed > 0) load.observe(now, clock.period(), elapsed, false);
+        var next = current.settings.debug == Settings.Debug.NORMAL ? load.tier(now) : LoadControl.Tier.FULL;
         if (tier != next) {
             tier = next;
             output.warp().light(tier != LoadControl.Tier.FULL);
@@ -97,6 +100,7 @@ final class Presenter implements Runnable {
                     retire(previous);
                     retire(current);
                     retire(held);
+                    discard(checking);
                 }
             } finally {
                 GL.setCapabilities(null);
@@ -105,39 +109,46 @@ final class Presenter implements Runnable {
         }
     }
 
-    private void accept(Offer next) {
-        retire(previous);
-        previous = null;
-        held = next.frame;
-        held.recycle();
-        long now = System.nanoTime();
-        clock.configure(next.fps);
-        measure(held, now);
-        clock.pair(held.compatible(current) ? held.view.time() - current.view.time() : 0);
+    private void collect() {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (checking == null) checking = pending.getAndSet(null);
+            if (checking == null || !checking.completed()) return;
+            if (held != null) {
+                FrameMeter.INSTANCE.drop();
+                discard(held);
+            }
+            held = checking;
+            checking = null;
+            clock.configure(held.fps);
+            clock.pair(held.compatible(current) ? held.view.time() - current.view.time() : 0);
+        }
+    }
+
+    private void rest(long nanos) {
+        long start = System.nanoTime();
+        if (checking != null) nanos = Math.min(nanos, 350_000L);
+        if (nanos == Long.MAX_VALUE) LockSupport.park();
+        else if (nanos > 0) LockSupport.parkNanos(nanos);
+        waitNanos += System.nanoTime() - start;
     }
 
     private void step() {
-        if (held == null) {
-            Offer next = pending.getAndSet(null);
-            if (next != null) accept(next);
-        }
+        collect();
         if (current == null && held == null) {
-            LockSupport.park();
+            rest(Long.MAX_VALUE);
             return;
         }
         long now = System.nanoTime();
         long age = current == null ? 0 : now - current.submitted;
         switch (clock.choose(now, held != null, age)) {
-            case IDLE -> LockSupport.park();
-            case WAIT -> {
-                long remaining = clock.deadline() - now;
-                LockSupport.parkNanos(remaining > 1_000_000L ? remaining * 65 / 100 : remaining);
-            }
+            case IDLE -> rest(Long.MAX_VALUE);
+            case WAIT -> rest(clock.wake() - now);
             case REAL, FILL -> present(now);
         }
     }
 
     private void advance() {
+        retire(previous);
         previous = current;
         current = held;
         held = null;
@@ -146,20 +157,29 @@ final class Presenter implements Runnable {
         stationary = continuous && (!current.moving(previous, 1) || current.view.idleSway(previous.view, current.height));
         sceneChanged = false;
         scanning = stationary && current.follows(previous) && current.settings.debug == Settings.Debug.NORMAL;
-        if (scanning) output.warp().scan(current, previous);
     }
 
     private void present(long now) {
         boolean fresh = held != null;
+        long target = clock.target(now, fresh);
+        if (checking != null) deferred++;
         if (fresh) advance();
+        measure(now);
         var settings = current.settings;
         Snapshot before = current.compatible(previous) ? previous : current;
         boolean nativeFrame = fresh && (before == current || current.view.time() - before.view.time() <= clock.period());
         boolean normal = settings.debug == Settings.Debug.NORMAL;
+        if (fresh && before != current && (!nativeFrame || !normal)) {
+            output.reconstruction.begin();
+            try {
+                if (scanning) output.warp().scan(current, before);
+                else output.warp().prepare(current, before);
+            } finally { output.reconstruction.end(); }
+        } else if (fresh) scanning = false;
         View.Look input = look;
         View.Turn preview = input == null || !normal ? null
                 : input.preview(current.view, 1, current.height, settings.maxMotion, settings.camera);
-        var motion = trajectory.evaluate(current.view, before.view, now, settings.camera, preview, nativeFrame);
+        var motion = trajectory.evaluate(current.view, before.view, target, settings.camera, preview, nativeFrame);
         float phase = motion.phase();
         View.Turn turn = motion.applied();
         if (scanning && output.warp().scanReady()) {
@@ -172,22 +192,45 @@ final class Presenter implements Runnable {
         boolean scene = stationary && phase < 0 && (sceneChanged || scanning);
         boolean warp = offset || translated && phase != 0 || scene;
         boolean changed = motion.rotated() || (translated || scene && sceneChanged) && (fresh || phase != lastPrediction);
-        if (fresh && !warp && normal) output.real(current.composite, current.width, current.height, current.width, current.height);
-        else synthesize(current, before, phase, warp, turn);
+        if (fresh && !warp && normal) {
+            output.blit.begin();
+            try { output.real(current.composite, current.width, current.height, current.width, current.height); }
+            finally { output.blit.end(); }
+        } else synthesize(current, before, phase, warp, turn);
         FrameMeter.Kind kind = normal && warp && changed ? FrameMeter.Kind.GENERATED
                 : fresh && !warp ? FrameMeter.Kind.REAL : FrameMeter.Kind.REPEAT;
         output.renderStart = current.renderStart;
+        long finished = System.nanoTime();
+        if (!clock.pacedSwap() && target > finished) {
+            glFlush();
+            long remaining;
+            while (!stopping && (remaining = target - System.nanoTime()) > 0) LockSupport.parkNanos(remaining);
+        }
+        long swap = System.nanoTime();
+        if (stopping || swap - current.submitted >= Cadence.STALL) {
+            discarded++;
+            FrameMeter.INSTANCE.late();
+            return;
+        }
         if (FrameMeter.INSTANCE.recording()) {
             var view = current.view;
             FrameMeter.INSTANCE.motion(new FrameMeter.Motion(view.time(), motion.time(), view.yaw(), view.pitch(),
                     motion.requested().yaw(), motion.requested().pitch(), turn.yaw(), turn.pitch(),
                     view.projection().m00(), view.projection().m11()));
+            FrameMeter.INSTANCE.timing(new FrameMeter.Timing(target, now, finished, swap, current.ready,
+                    current.captureCpu, current.copyCost, pairGpu, drawGpu, blitGpu, waitNanos + swap - finished,
+                    deferred, discarded, clock.misses(), clock.lead(), load.reason(now)));
         }
         output.swap(kind, current.id, current.submitted, phase);
         lastPrediction = phase;
         long returned = System.nanoTime();
-        clock.presented(now, returned);
-        if (returned - now > 2 * clock.period()) load.observe(returned, clock.period(), 0, true);
+        waitNanos = 0;
+        long cost = finished - now + (fresh && !warp && normal ? output.blit.last() : output.timer.last()) + (fresh ? pairGpu : 0);
+        clock.completed(target, now, swap, returned, cost, output.interval != 0);
+        if (returned - target > clock.period() / 2) {
+            FrameMeter.INSTANCE.late();
+            load.observe(returned, clock.period(), 0, true);
+        }
     }
 
     void close() {
@@ -199,8 +242,7 @@ final class Presenter implements Runnable {
             catch (InterruptedException interruption) { interrupted = true; }
         }
         if (interrupted) Thread.currentThread().interrupt();
-        Offer last = pending.getAndSet(null);
-        if (last != null) discard(last.frame);
+        discard(pending.getAndSet(null));
         free.forEach(Snapshot::close);
         free.clear();
     }
