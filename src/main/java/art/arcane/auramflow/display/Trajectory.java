@@ -9,15 +9,15 @@ final class Trajectory {
     private float yaw, pitch;
 
     void pair(View source, View before, long submitted, long period, Settings.Mode mode) {
-        if (gap == 0) display = sample = 0;
-        gap = before == null ? 0 : source.time() - before.time();
         long render = Math.max(0, submitted - source.time());
-        if (gap == 0) {
+        if (gap == 0 || before == null) {
             display = sample = 0;
             lag = render;
         } else {
             lag += Math.max(-period, Math.min(period, render - lag)) / 8;
+            lag = Math.min(lag, render + period);
         }
+        gap = before == null ? 0 : source.time() - before.time();
         delay = gap <= period ? 0 : switch (mode) {
             case PREDICT -> 0;
             case AUTO -> Math.min(period, gap / 2);
@@ -35,10 +35,10 @@ final class Trajectory {
         if (phase > 1.25f) phase = 1.25f + (phase - 1.25f) / (1 + 4 * (phase - 1.25f));
         View.Turn requested = source.turn(before, phase * strength / 100f);
         View.Turn turn = input == null ? requested : input;
-        if (tracking && input == null && strength == 100 && phase <= 1.25f) {
-            float step = (float)elapsed / gap;
-            float horizontal = reconcile(View.delta(yaw, source.yaw()) + turn.yaw(), View.delta(before.yaw(), source.yaw()) * step);
-            float vertical = reconcile(source.pitch() - pitch + turn.pitch(), (source.pitch() - before.pitch()) * step);
+        if (tracking && phase <= 1.25f) {
+            float step = strength == 0 ? 0 : (float)elapsed / gap;
+            float horizontal = reconcile(View.delta(yaw, source.yaw() + turn.yaw()), View.delta(before.yaw(), source.yaw()) * step, elapsed, input != null);
+            float vertical = reconcile(source.pitch() - pitch + turn.pitch(), (source.pitch() - before.pitch()) * step, elapsed, input != null);
             turn = source.turn(View.delta(source.yaw(), yaw) + horizontal, pitch - source.pitch() + vertical, 1);
         }
         float nextYaw = (source.yaw() + turn.yaw()) % 360;
@@ -50,9 +50,11 @@ final class Trajectory {
         return new Sample(target, phase, requested, turn, rotated);
     }
 
-    private static float reconcile(float correction, float expected) {
-        if (Math.abs(expected) < .0001f) return correction;
-        float margin = Math.abs(expected) * .2f;
-        return Math.max(expected - margin, Math.min(expected + margin, correction));
+    private static float reconcile(float correction, float expected, long elapsed, boolean liveAim) {
+        if (liveAim && correction * expected >= 0) return correction;
+        float recovery = Math.min(1f, elapsed / 16_666_667f);
+        float step = expected + (correction - expected) * recovery;
+        if (step * expected > 0 && Math.abs(step) > Math.abs(expected) * 1.2f) return expected * 1.2f;
+        return step;
     }
 }

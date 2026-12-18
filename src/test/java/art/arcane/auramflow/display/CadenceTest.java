@@ -209,6 +209,76 @@ class CadenceTest {
         assertEquals(37.5f, third.yaw());
     }
 
+    @ParameterizedTest @ValueSource(ints = {1, 4, 16})
+    void mouseBatchesKeepMovingAcrossAllSixRefreshes(int events) {
+        var path = new Trajectory();
+        long start = 1_000_000_000L, gap = 50_000_000L, period = 8_333_333L;
+        View before = view(start - gap, 338);
+        View.Look look = null;
+        float previous = 0;
+        for (int frame = 0; frame < 5; frame++) {
+            long now = start + frame * gap;
+            View current = view(now, (350 + frame * 12) % 360);
+            for (int event = 1; event <= events; event++) {
+                float yaw = (before.yaw() + 12f * event / events) % 360;
+                look = View.Look.processed(before, now - (events - event + 1) * 100_000L, yaw, 0, look);
+            }
+            path.pair(current, before, now, period, Settings.Mode.AUTO);
+            for (int slot = 0; slot < 6; slot++) {
+                long deadline = now + period * slot;
+                var preview = look.preview(current, before, deadline, 100);
+                var pose = path.evaluate(current, before, deadline, 100, preview, false);
+                float yaw = current.yaw() + pose.applied().yaw();
+                if (frame > 1 || frame == 1 && slot > 0) assertEquals(2, View.delta(previous, yaw), .005f);
+                previous = yaw;
+            }
+            before = current;
+        }
+    }
+
+    @ParameterizedTest @ValueSource(ints = {120, 360})
+    void firstSlowRenderDoesNotPinLaterTurnsToThePreviousFrame(int refresh) {
+        long period = Math.round(1e9 / refresh);
+        long gap = 50_000_000L, render = 20_000_000L;
+        var path = new Trajectory();
+        View before = view(1_000_000_000L, 0);
+        path.pair(before, null, before.time() + 135_000_000L, period, Settings.Mode.AUTO);
+        path.evaluate(before, before, before.time() + 136_000_000L, 100, null, true);
+        float previous = 0;
+        for (int frame = 0; frame < 10; frame++) {
+            View current = view(before.time() + (frame == 0 ? 150_000_000L : gap), before.yaw() + (frame == 0 ? 18 : 6));
+            long submitted = current.time() + render;
+            path.pair(current, before, submitted, period, Settings.Mode.AUTO);
+            for (int slot = 0; slot < refresh / 20; slot++) {
+                long deadline = submitted + period * slot;
+                var motion = path.evaluate(current, before, deadline, 100, null, false);
+                assertEquals(deadline - render - period, motion.time());
+                float yaw = current.yaw() + motion.applied().yaw();
+                if (slot > 0 || frame > 0) assertEquals(120 * period / 1e9f, View.delta(previous, yaw), .001f);
+                previous = yaw;
+            }
+            before = current;
+        }
+    }
+
+    @Test void slowingAnAnalogTurnDoesNotKeepAccumulatingOvershoot() {
+        var path = new Trajectory();
+        long start = 1_000_000_000L, gap = 50_000_000L, period = 8_333_333L;
+        View before = view(start - gap, 12);
+        float yaw = 0;
+        for (int frame = 0; frame < 4; frame++) {
+            View current = view(start + gap * frame, 24 + frame);
+            path.pair(current, before, current.time(), period, Settings.Mode.AUTO);
+            for (int slot = 0; slot < 6; slot++) {
+                var pose = path.evaluate(current, before, current.time() + period * slot, 100, null, false);
+                yaw = current.yaw() + pose.applied().yaw();
+            }
+            if (frame == 0) assertEquals(32, yaw, .01);
+            else assertEquals(current.yaw() + 2f / 3, yaw, .15);
+            before = current;
+        }
+    }
+
     @Test void latestProcessedAimSurvivesGpuLagWithoutRepeatingOnHandoff() {
         var older = view(5_000_000, 356);
         var frame = view(25_000_000, 359);

@@ -44,6 +44,19 @@ vec2 priorPoint(vec2 point) {
     vec4 prior = priorFromSource * vec4(point * 2.0 - 1.0,0,1);
     return prior.xy / max(.001,prior.w) * .5 + .5;
 }
+const float edgeBand = .075;
+float margin(vec2 point) {
+    vec2 distanceToCenter = abs(point - .5);
+    return .5 - max(distanceToCenter.x, distanceToCenter.y);
+}
+vec2 edgeShift(vec2 shift, vec2 size) {
+    vec2 room = max(vec2(0), .5 - sign(shift) * (uv - .5) - .5 / size);
+    vec2 band = min(.45 * room, vec2(edgeBand));
+    vec2 start = room - band;
+    vec2 spill = max(abs(shift) - start, vec2(0));
+    vec2 reach = .38 * band;
+    return sign(shift) * (min(abs(shift), start) + reach * spill / max(vec2(1e-6), reach + spill));
+}
 vec2 displacement(vec4 field, vec2 point, vec2 rotation, vec2 size) {
     if (policy.x != 2 || timing.x == 0.0 || field.w == 0.0 || field.w == 2.0 || (field.w == 3.0 && protection.y == 0.0) || field.w == 8.0 || field.w >= 10.0) return rotation;
     vec2 shift = (point + field.xy - priorPoint(point)) * timing.x;
@@ -196,18 +209,33 @@ void main() {
         color = vec4(composeHand(size,hand,original,finalPixel),1.0);
         return;
     }
-    if (!inside(uv + rotation) && policy.y == 0 && !locked(base.w)) {
-        vec2 prior = priorPoint(uv + rotation);
-        vec3 uncovered = policy.x == 2 && position.w > 0.0 && inside(prior) && !locked(texture(priorSurface,prior).w)
-                ? texture(history,prior).rgb : original;
-        color = vec4(compose(size,uncovered,original,finalPixel),1.0);
-        return;
+    vec2 projected = uv + rotation;
+    float room = margin(projected);
+    if (policy.y == 0 && !locked(base.w) && room < edgeBand) {
+        rotation = edgeShift(rotation, size);
+        if (policy.x == 2 && position.w > 0.0) {
+            vec2 prior = priorPoint(projected);
+            vec2 edge = uv + rotation;
+            float coverage = smoothstep(0.0, edgeBand, margin(prior)) * smoothstep(0.0, .02, length(projected - edge));
+            if (coverage > 0.0 && !locked(texture(priorSurface,prior).w) && !locked(texture(surface,edge).w)) {
+                vec3 fill = mix(texture(world,edge).rgb, texture(history,prior).rgb, coverage);
+                color = vec4(compose(size,fill,original,finalPixel),1.0);
+                return;
+            }
+        }
     }
     if (policy.y == 0 && policy.x > 0) {
         vec4 candidate = movement.z > 0.0 ? base : texture(surface,uv + rotation);
         if (base.w == 9.0 || (candidate.w == 9.0 && !locked(base.w))) {
             color = vec4(compose(size,portalSample(base,candidate,rotation,size,original),original,finalPixel),1.0);
             return;
+        }
+        if (candidate.w == 8.0 && !locked(base.w) && policy.x == 2) {
+            vec2 prior = priorPoint(uv + rotation);
+            if (inside(prior) && !locked(texture(priorSurface,prior).w) && !handEdge(priorSurface,prior)) {
+                color = vec4(compose(size,texture(history,prior).rgb,original,finalPixel),1.0);
+                return;
+            }
         }
     }
     if (movement.z > 0.0 && movement.x == 0.0 && policy.y == 0) {
@@ -218,7 +246,8 @@ void main() {
     if (movement.z < 0.0 && policy.y == 0) {
         vec4 seed = policy.x > 0 ? texture(surface,sampleUV) : base;
         sampleUV = uv + displacement(seed,sampleUV,rotation,size);
-        if (!inside(sampleUV) || locked(base.w) || locked(seed.w) || (policy.x > 0 && locked(texture(surface,sampleUV).w))) sampleUV = uv;
+        if (!inside(sampleUV)) sampleUV = uv + rotation;
+        if (locked(base.w) || locked(seed.w) || (policy.x > 0 && locked(texture(surface,sampleUV).w))) sampleUV = uv;
         color = vec4(compose(size,texture(world,sampleUV).rgb,original,finalPixel),1.0);
         return;
     }
@@ -304,7 +333,10 @@ void main() {
         trust *= 1.0 - smoothstep(.035, .18, peak(abs(past - result)));
         result = mix(result, past, clamp(-movement.y,0.0,1.0) * weights.y * trust);
     }
-    result = mix(original, result, confidence);
+    vec3 fallback = original;
+    if (confidence < 1.0 && policy.x == 2 && !locked(base.w) && !locked(texture(surface,uv + rotation).w)
+            && !protectedEdge(uv) && !protectedEdge(uv + rotation)) fallback = texture(world,uv + rotation).rgb;
+    result = mix(fallback, result, confidence);
     if (policy.y == 1) result = vec3(log2(1.0 + base.z) / 12.0);
     if (policy.y == 2) result = vec3(.5 + base.xy * size / 48.0, .5);
     if (policy.y == 3) result = vec3(1.0-confidence, confidence, 0.05);

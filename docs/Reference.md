@@ -22,6 +22,8 @@ The CPU fixture evaluates a fixed perspective, camera and analytic materials at 
 
 `optical` omits entity transform hints while keeping image matching. The full run also tests rain, snow and a 330°/s pan with moving foregrounds. Allow about 3 GiB per 640-wide variant. Repeat `direct` at width 1280 and compare `PREDICT` and `INTERPOLATE` at width 640 with the same spacing. For the previous single-direction search use commit `4d7e2f3`, width 320, and compare only common fixtures.
 
+Before scoring scenes, `quick` and `full` run a turn regression on both the full and light shaders. A smooth two-axis gradient turns 10° left and right with 3° of opposing pitch and no other view to fill the edges. The test checks that the center moves and adjacent pixels remain continuous across the frame. It catches the tilted seam from copying the unrotated image into exposed regions. It does not measure how accurately the shader reconstructs unseen content.
+
 ## Denominators and exclusions
 
 - Every output gets a CSV row. Score spatial errors on all intended times more than 1 ns from both real inputs. RGB MAE is normalized to 0–1. `boundary` measures class edges, `exposed` the newly visible ordinary background previously covered by another class, `portal` the union of source and reference portal, and `hud` an opaque crosshair. Each `Loss` is one minus silhouette IoU; `Trail` counts predicted-only pixels divided by union. Empty regions have no measurement. Each metric includes its count, median, p95, p99 and maximum in `scores.json`. The PNG is the worst combined MAE and silhouette-loss slot, ordered latest real / synthesized / truth.

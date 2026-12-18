@@ -64,6 +64,7 @@ public final class Reference {
             glfwMakeContextCurrent(window);
             GL.createCapabilities();
             System.out.println(glGetString(GL_RENDERER) + " " + glGetString(GL_VERSION));
+            if (!suite.timing) suite.checkTurnEdges();
             suite.run("spin", 20, 120, 48);
             suite.run("entity", 60, 360, 72);
             suite.run("weather", 60, 360, 72);
@@ -195,6 +196,10 @@ public final class Reference {
             frame.tracks.add(new Tracks.Body(42, new java.util.UUID(0,42), east, -13.5 * 6 / focal, 6,
                     (float)(39 * 6 / focal), (float)(55 * 6 / focal)));
         }
+        upload(frame);
+    }
+
+    private void upload(Snapshot frame) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, frame.world);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, image);
@@ -202,6 +207,43 @@ public final class Reference {
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, overlay);
         glBindTexture(GL_TEXTURE_2D, frame.surface);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_FLOAT, motion);
+    }
+
+    private void checkTurnEdges() {
+        var current = frame();
+        try (var warp = new Warp()) {
+            var lens = new Matrix4f().perspective((float)Math.toRadians(70), (float)width / height, .05f, 512);
+            current.view = new View(START, 1, 0, 25, 0, 25, 0, 0, 0, lens);
+            for (int row = 0; row < height; row++) {
+                for (int column = 0; column < width; column++) {
+                    int index = (row * width + column) * 4;
+                    image.putInt(index, (column * 255 / width << 24) | (row * 255 / height << 16) | 255);
+                }
+            }
+            overlay.put(0, image, 0, image.capacity());
+            upload(current);
+            for (boolean light : new boolean[]{true, false}) {
+                warp.light(light);
+                for (float yaw : new float[]{-10, 10}) {
+                    warp.draw(current, current, 0, true, new View.Turn(yaw, -.3f * yaw));
+                    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                    int center = (height / 2 * width + width / 2) * 4;
+                    if (Math.abs(unsigned(center) - 127) < 8) throw new AssertionError("Missing center rotation");
+                    int limit = 2 + (int)Math.ceil(4.0 * 255 / height);
+                    for (int index = 0; index < pixels.capacity(); index += 4) {
+                        if (index % (width * 4) > 0) checkAdjacent(index, index - 4, limit);
+                        if (index >= width * 4) checkAdjacent(index, index - width * 4, limit);
+                    }
+                }
+            }
+        } finally { current.close(); }
+    }
+
+    private int unsigned(int index) { return Byte.toUnsignedInt(pixels.get(index)); }
+
+    private void checkAdjacent(int index, int neighbor, int limit) {
+        if (Math.abs(unsigned(index) - unsigned(neighbor)) > limit || Math.abs(unsigned(index + 1) - unsigned(neighbor + 1)) > limit)
+            throw new AssertionError("Turn seam at " + index / 4 % width + "," + index / 4 / width);
     }
 
     private void run(String scene, int rate, int refresh, int count) throws IOException {

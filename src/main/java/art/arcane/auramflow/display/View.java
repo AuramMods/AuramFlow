@@ -6,13 +6,14 @@ record View(long time, int scene, float yaw, float pitch, float aimYaw, float ai
             double east, double up, double south, Matrix4f projection) {
     record Turn(float yaw, float pitch) {}
 
-    record Look(View source, long time, float yaw, float pitch, float yawRate, float pitchRate) {
+    record Look(View source, long time, float yaw, float pitch, long anchor, float startYaw, float startPitch) {
         static Look processed(View source, long time, float yaw, float pitch, Look last) {
             long gap = last == null ? 0 : time - last.time;
-            if (gap < 500_000 || gap > 75_000_000 || last.source.scene != source.scene)
-                return new Look(source, time, yaw, pitch, 0, 0);
-            long window = Math.max(gap, 16_000_000L);
-            return new Look(source, time, yaw, pitch, delta(last.yaw, yaw) / window, (pitch - last.pitch) / window);
+            if (last == null || gap < 0 || gap > 75_000_000 || last.source.scene != source.scene)
+                return new Look(source, time, yaw, pitch, time, yaw, pitch);
+            if (gap < 4_000_000 && (source == last.source || time - last.anchor < 4_000_000))
+                return new Look(source, time, yaw, pitch, last.anchor, last.startYaw, last.startPitch);
+            return new Look(source, time, yaw, pitch, last.time, last.yaw, last.pitch);
         }
 
         Turn preview(View frame, View before, long now, int strength) {
@@ -20,10 +21,11 @@ record View(long time, int scene, float yaw, float pitch, float aimYaw, float ai
             if (frame.time > time && (before.time > time || Math.abs(delta(frame.aimYaw, yaw)) > .01f
                     || Math.abs(frame.aimPitch - pitch) > .01f)) return null;
             if (frame != source && !(frame.time < source.time ? source.continuous(frame) : frame.continuous(source))) return null;
-            long horizon = Math.min(32_000_000L, Math.max(0, frame.time - before.time));
-            long elapsed = Math.min(now - time, horizon);
-            return frame.turn(delta(frame.aimYaw, yaw) + yawRate * elapsed,
-                    pitch - frame.aimPitch + pitchRate * elapsed, strength / 100f);
+            long interval = time - anchor;
+            long horizon = Math.min(66_666_667L, Math.max(0, frame.time - before.time));
+            float phase = interval < 4_000_000 || interval > 75_000_000 ? 0 : Math.min(1f, (float)Math.min(now - time, horizon) / interval);
+            return frame.turn(delta(frame.aimYaw, yaw) + delta(startYaw, yaw) * phase,
+                    pitch - frame.aimPitch + (pitch - startPitch) * phase, strength / 100f);
         }
     }
 
