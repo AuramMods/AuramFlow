@@ -18,6 +18,7 @@ uniform vec4 pose;
 uniform vec4 animation;
 uniform vec3 movement;
 uniform mat4 sourceFromTarget;
+uniform mat4 priorFromSource;
 uniform vec4 timing;
 uniform ivec4 policy;
 uniform vec4 protection;
@@ -29,7 +30,7 @@ const vec3 classes[10] = vec3[10](vec3(0),vec3(.28,.5,.25),vec3(.2,.5,.95),vec3(
 bool inside(vec2 point) { return all(lessThan(abs(point - 0.5), vec2(0.5))); }
 float peak(vec3 value) { return max(max(value.r, value.g), value.b); }
 bool locked(float kind) {
-    return kind == 0.0 || kind >= 8.0;
+    return kind >= 8.0;
 }
 bool protectedEdge(vec2 point) {
     return locked(textureOffset(surface, point, ivec2(-2,-2)).w)
@@ -37,12 +38,16 @@ bool protectedEdge(vec2 point) {
         || locked(textureOffset(surface, point, ivec2(-2, 2)).w)
         || locked(textureOffset(surface, point, ivec2( 2, 2)).w);
 }
-vec2 displacement(vec4 field, vec2 rotation, vec2 size) {
-    if (policy.x != 2 || field.w == 2.0 || (field.w == 3.0 && protection.y == 0.0) || field.w >= 8.0) return rotation;
-    vec2 shift = field.xy * timing.x;
-    if (field.w == 6.0) shift = mix(shift, rotation, protection.z);
-    if (field.w == 7.0) shift = mix(shift, rotation, protection.w);
-    return shift * min(1.0, timing.y / max(0.0001, length(shift * size)));
+vec2 priorPoint(vec2 point) {
+    vec4 prior = priorFromSource * vec4(point * 2.0 - 1.0,0,1);
+    return prior.xy / max(.001,prior.w) * .5 + .5;
+}
+vec2 displacement(vec4 field, vec2 point, vec2 rotation, vec2 size) {
+    if (policy.x != 2 || timing.x == 0.0 || field.w == 0.0 || field.w == 2.0 || (field.w == 3.0 && protection.y == 0.0) || field.w == 8.0) return rotation;
+    vec2 shift = (point + field.xy - priorPoint(point)) * timing.x;
+    if (field.w == 6.0) shift *= 1.0 - protection.z;
+    if (field.w == 7.0) shift *= 1.0 - protection.w;
+    return rotation + shift * min(1.0, timing.y / max(0.0001, length(shift * size)));
 }
 
 vec3 compose(vec2 size, vec3 result, vec3 original, vec3 finalPixel) {
@@ -115,8 +120,8 @@ bool handSample(vec4 base, vec2 rotation, vec2 size, out vec3 result) {
     if (base.w != 8.0 && (locked(base.w) || any(lessThan(uv,handBounds.xy)) || any(greaterThan(uv,handBounds.zw))
             || length((points.xy - uv) * size) < 1.0 || !handEdge(surface,uv))) return false;
     vec2 prior = uv;
-    if (movement.z <= 0.0 && timing.x != 0.0 && abs(movement.y) >= .01)
-        prior += rotation * (1.0 + movement.y) / movement.y;
+    if (movement.z <= 0.0)
+        prior = priorPoint(uv + rotation);
     if (inside(prior) && !locked(texture(priorSurface,prior).w) && !handEdge(priorSurface,prior)) {
         result = texture(history,prior).rgb;
         return true;
@@ -141,8 +146,7 @@ vec3 portalSample(vec4 base, vec4 seed, vec2 rotation, vec2 size, vec3 original)
     }
     vec2 shift = rotation;
     if (policy.x == 2 && seed.w == 9.0) {
-        shift = seed.xy * timing.x;
-        shift *= min(1.0, timing.y / max(.0001,length(shift * size)));
+        shift = displacement(seed,uv + rotation,rotation,size);
     }
     vec2 point = uv + shift;
     vec4 field = texture(surface,point);
@@ -174,10 +178,16 @@ void main() {
     vec4 position = sourceFromTarget * vec4(uv * 2.0 - 1.0, 0.0, 1.0);
     vec2 size = vec2(textureSize(world, 0));
     vec2 rotation = position.xy / max(position.w, 0.001) * 0.5 + 0.5 - uv;
-    rotation *= min(1.0, timing.y / max(0.0001, length(rotation * size)));
     vec3 original = texture(world, uv).rgb;
     vec3 finalPixel = texture(composite, uv).rgb;
     vec4 base = policy.x > 0 ? texture(surface, uv) : vec4(0,0,1,1);
+    if (!inside(uv + rotation) && policy.y == 0 && !locked(base.w)) {
+        vec2 prior = priorPoint(uv + rotation);
+        vec3 uncovered = policy.x == 2 && position.w > 0.0 && inside(prior) && !locked(texture(priorSurface,prior).w)
+                ? texture(history,prior).rgb : original;
+        color = vec4(compose(size,uncovered,original,finalPixel),1.0);
+        return;
+    }
     if (policy.y == 0 && policy.x > 0) {
         vec3 hand;
         if (policy.z != 0 && handSample(base,rotation,size,hand)) {
@@ -197,7 +207,7 @@ void main() {
     vec2 sampleUV = uv + rotation;
     if (movement.z < 0.0 && policy.y == 0) {
         vec4 seed = policy.x > 0 ? texture(surface,sampleUV) : base;
-        sampleUV = uv + displacement(seed,rotation,size);
+        sampleUV = uv + displacement(seed,sampleUV,rotation,size);
         if (!inside(sampleUV) || locked(base.w) || locked(seed.w) || (policy.x > 0 && locked(texture(surface,sampleUV).w))) sampleUV = uv;
         color = vec4(compose(size,texture(world,sampleUV).rgb,original,finalPixel),1.0);
         return;
@@ -206,13 +216,13 @@ void main() {
     vec4 field = base;
     if (policy.x > 0) {
         vec4 seed = texture(surface, sampleUV);
-        sampleUV = uv + displacement(seed, rotation, size);
+        sampleUV = uv + displacement(seed, sampleUV, rotation, size);
         field = texture(surface, sampleUV);
-        vec2 refined = uv + displacement(field, rotation, size);
+        vec2 refined = uv + displacement(field, sampleUV, rotation, size);
         float error = length((refined - sampleUV) * size);
         if (error > 0.4 || field.z > seed.z * (1.0 + timing.z)) {
             vec4 candidate = texture(surface, refined);
-            float residual = length((refined - uv - displacement(candidate, rotation, size)) * size);
+            float residual = length((refined - uv - displacement(candidate, refined, rotation, size)) * size);
             if (residual < error || (residual < 1.0 && candidate.z < field.z)) {
                 error = residual;
                 field = candidate;
@@ -256,7 +266,7 @@ void main() {
     vec3 result = texture(world, sampleUV).rgb;
     if (!inside(sampleUV) || (policy.x > 0 && confidence > 0.0
             && (protectedEdge(sampleUV) || protectedEdge(uv)))) confidence = 0.0;
-    if (timing.x < 0.0 && policy.x == 2 && field.w < 8.0) {
+    if (movement.y < 0.0 && policy.x == 2 && field.w > 0.0 && field.w < 8.0) {
         vec2 prior = sampleUV + field.xy + residual;
         vec4 older = texture(priorSurface, prior);
         vec3 past = texture(history, prior).rgb;
@@ -266,7 +276,7 @@ void main() {
         if (field.w == 6.0) trust *= 1.0 - protection.z;
         if (field.w == 7.0) trust *= 1.0 - protection.w;
         trust *= 1.0 - smoothstep(.035, .18, peak(abs(past - result)));
-        result = mix(result, past, clamp(-timing.x,0.0,1.0) * weights.y * trust);
+        result = mix(result, past, clamp(-movement.y,0.0,1.0) * weights.y * trust);
     }
     result = mix(original, result, confidence);
     if (policy.y == 1) result = vec3(log2(1.0 + base.z) / 12.0);

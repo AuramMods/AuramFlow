@@ -10,7 +10,7 @@ import static org.lwjgl.opengl.GL32C.*;
 final class Warp implements AutoCloseable {
     private final int program;
     private final int array;
-    private final int transform;
+    private final int transform, priorTransform;
     private final int timing, policy, protection, weights;
     private final int movement;
     private final int region, pose, animation;
@@ -29,6 +29,7 @@ final class Warp implements AutoCloseable {
         pose = glGetUniformLocation(program, "pose");
         animation = glGetUniformLocation(program, "animation");
         transform = glGetUniformLocation(program, "sourceFromTarget");
+        priorTransform = glGetUniformLocation(program, "priorFromSource");
         timing = glGetUniformLocation(program, "timing");
         policy = glGetUniformLocation(program, "policy");
         protection = glGetUniformLocation(program, "protection");
@@ -113,7 +114,7 @@ final class Warp implements AutoCloseable {
 
     private void layer(Snapshot source, Snapshot before, float fraction, View.Turn turn) {
         Layer layer = source.layer;
-        boolean rotate = turn != null && layer.pose != null && layer.pose.type() == Layer.Type.MAP;
+        boolean rotate = turn != null && turn.yaw() != 0 && layer.pose != null && layer.pose.type() == Layer.Type.MAP;
         boolean moving = rotate || source.animating(before) && fraction != 0;
         glActiveTexture(GL_TEXTURE6);
         glBindTexture(GL_TEXTURE_2D, moving ? layer.under : source.world);
@@ -128,7 +129,7 @@ final class Warp implements AutoCloseable {
         var options = source.settings;
         float amount = options.guiStrength * fraction / 100f;
         float angle = (rotate ? -turn.yaw() : View.delta(prior.rotation(), current.rotation()) * fraction) * options.mapStrength / 100f;
-        float radians = (float)Math.toRadians(Math.max(-options.mapClamp, Math.min(options.mapClamp, angle)));
+        float radians = (float)Math.toRadians(rotate ? angle : Math.max(-options.mapClamp, Math.min(options.mapClamp, angle)));
         float scale = Math.max(.001f, current.scale() + amount * (current.scale() - prior.scale()));
         float opacity = current.opacity() + (current.opacity() - prior.opacity()) * amount;
         if (current.type() == Layer.Type.MENU) opacity = (float)(current.opacity() * Math.pow(current.opacity() / prior.opacity(), amount));
@@ -142,13 +143,12 @@ final class Warp implements AutoCloseable {
 
     void draw(Snapshot source, Snapshot before, float fraction, boolean worldMotion, View.Turn preview) {
         var options = source.settings;
-        boolean stationary = worldMotion && fraction < 0 && source.id == sceneId;
-        View.Turn turn = preview;
-        if (turn == null && worldMotion && !stationary)
-            turn = source.view.fastTurn(before.view, fraction, source.height, options.maxMotion, options.camera);
-        float advance = worldMotion && turn == null ? fraction * options.camera / 100f : 0;
-        var reprojection = turn == null ? source.view.sourceFromTarget(before.view, advance) : source.view.sourceFromTarget(turn);
-        if (turn == null && !stationary && (worldMotion || options.debug == art.arcane.auramflow.Settings.Debug.OBJECTS)) prepare(source, before);
+        View.Turn turn = preview == null ? source.view.turn(before.view, fraction * options.camera / 100f) : preview;
+        boolean stationary = worldMotion && fraction < 0 && source.id == sceneId && Math.abs(turn.yaw()) + Math.abs(turn.pitch()) < .001f;
+        float advance = worldMotion && source.follows(before) && source.view.distance(before.view) > .00001
+                ? fraction * options.camera / 100f : 0;
+        var reprojection = source.view.sourceFromTarget(turn);
+        if (!stationary && (worldMotion || options.debug == art.arcane.auramflow.Settings.Debug.OBJECTS)) prepare(source, before);
         bind(source, before);
         int groups = worldMotion ? source.handGroups(before) : 0;
         glActiveTexture(GL_TEXTURE8);
@@ -159,18 +159,19 @@ final class Warp implements AutoCloseable {
         glViewport(0, 0, source.width, source.height);
         glUseProgram(program);
         layer(source, before, fraction, turn);
-        boolean refine = turn == null && !light && fieldId == source.id;
+        boolean refine = !light && fieldId == source.id;
         glActiveTexture(GL_TEXTURE5);
         glBindTexture(GL_TEXTURE_2D, refine || stationary ? refinement.texture : source.world);
         glUniform3f(movement, refine || stationary ? options.objectStrength / 100f : 0f, worldMotion ? fraction : 0,
-                stationary ? 1 : turn != null || !worldMotion || light || !options.objects && options.repair == 0 && options.history == 0 ? -1 : 0);
+                stationary ? 1 : !worldMotion || light || !options.objects && options.repair == 0 && options.history == 0 ? -1 : 0);
         glUniform4f(timing, advance, options.maxMotion, options.depthTolerance / 100f, light ? 0 : options.edge);
-        glUniform4i(policy, source.surface == 0 ? 0 : options.depth && turn == null ? 2 : 1, options.debug.ordinal(), groups,
+        glUniform4i(policy, source.surface == 0 ? 0 : options.depth && source.follows(before) ? 2 : 1, options.debug.ordinal(), groups,
                 options.portals && source.follows(before) && before.surface != 0 ? 1 : 0);
         glUniform4f(protection, options.reactive ? 1 : 0, options.distant ? 1 : 0, options.transparency / 100f, options.particles / 100f);
         glUniform2f(weights, light ? 0 : options.repair / 100f, options.history / 100f);
         try (var stack = MemoryStack.stackPush()) {
             glUniformMatrix4fv(transform, false, reprojection.get(stack.mallocFloat(16)));
+            glUniformMatrix4fv(priorTransform, false, before.view.sourceFromTarget(source.view, -1).get(stack.mallocFloat(16)));
         }
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }

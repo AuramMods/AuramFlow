@@ -33,7 +33,7 @@ final class Feedback {
 
     private record Sample(long elapsedUs, long intervalUs, FrameMeter.Kind kind, long source, long ageUs,
                           long renderToSwapUs, float phase, String path, int target, int refresh, String tier,
-                          long lastGpuUs, long produced, long drops, long failures, long late) {}
+                          long lastGpuUs, long produced, long drops, long failures, long late, FrameMeter.Motion motion) {}
 
     static Feedback active() { return recording; }
     static String message() { return message; }
@@ -49,11 +49,11 @@ final class Feedback {
 
     synchronized void add(long now, FrameMeter.Kind kind, long id, long submitted, long camera, float phase,
                           String path, int target, int refresh, String tier, long gpuNanos,
-                          long produced, long drops, long failures, long late) {
+                          long produced, long drops, long failures, long late, FrameMeter.Motion motion) {
         if (recording != this || swaps.size() >= 10000) return;
         swaps.add(new Sample((now - start) / 1000, previous == 0 ? 0 : (now - previous) / 1000, kind, id,
                 (now - submitted) / 1000, camera == 0 ? -1 : (now - camera) / 1000, phase, path, target, refresh,
-                tier, gpuNanos / 1000, produced, drops, failures, late));
+                tier, gpuNanos / 1000, produced, drops, failures, late, motion));
         previous = now;
     }
 

@@ -3,6 +3,13 @@ package art.arcane.auramflow;
 public final class FrameMeter {
     public static final FrameMeter INSTANCE = new FrameMeter();
     public enum Kind { REAL, GENERATED, REPEAT }
+    public record Motion(long viewNanos, long sampleNanos, float sourceYaw, float sourcePitch,
+                         float requestedYaw, float requestedPitch, float appliedYaw, float appliedPitch,
+                         float projectionX, float projectionY) {}
+    private Motion motion;
+
+    public boolean recording() { return Feedback.active() != null; }
+    public void motion(Motion motion) { this.motion = motion; }
     public record Rates(int real, int generated, int repeats) {
         public int total() { return real + generated; }
         public int swaps() { return total() + repeats; }
@@ -48,7 +55,8 @@ public final class FrameMeter {
         swapped(now, kind);
         Feedback capture = Feedback.active();
         if (capture != null) capture.add(now, kind, id, submitted, camera, phase, status, target, refresh, tier,
-                gpuNanos, produced, dropped, failed, late);
+                gpuNanos, produced, dropped, failed, late, motion);
+        motion = null;
     }
 
     public synchronized void swapped(long now, Kind kind) {

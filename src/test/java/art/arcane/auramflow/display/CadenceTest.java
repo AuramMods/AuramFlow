@@ -16,9 +16,8 @@ class CadenceTest {
         clock.configure(120);
         long start = 1_000_000_000L;
         for (int frame = 0; frame < 100; frame++) {
-            clock.pair(4_000_000, Settings.Mode.INTERPOLATE, true, 0);
+            clock.pair(4_000_000);
             assertEquals(REAL, clock.choose(start, true, 0));
-            assertEquals(0, clock.interpolate(0));
             clock.presented(start, start + 100_000);
             assertEquals(start + clock.period(), clock.deadline());
             start += 4_000_000;
@@ -33,7 +32,7 @@ class CadenceTest {
         clock.configure(refresh);
         long start = 1_000_000_000L;
         for (int frame = 0; frame < 20; frame++) {
-            clock.pair(frame % 5 == 0 ? 0 : 50_000_000L, Settings.Mode.INTERPOLATE, true, 0);
+            clock.pair(frame % 5 == 0 ? 0 : 50_000_000L);
             for (int slot = 0; slot < refresh / 20; slot++) {
                 long age = clock.period() * slot;
                 assertEquals(slot == 0 ? REAL : FILL, clock.choose(start + age, slot == 0, age));
@@ -67,66 +66,71 @@ class CadenceTest {
         assertEquals(LoadControl.Tier.FULL, load.tier(500_000_020));
     }
 
-    @Test void onlyBlendMotionNotAlreadyPredicted() {
-        var clock = new Cadence();
-        clock.configure(120);
-        clock.pair(50_000_000, Settings.Mode.AUTO, false, .6f);
-        assertEquals(-.2f, clock.interpolate(0), .0001f);
-        clock.blended(-.2f);
-        assertEquals(0, clock.interpolate(clock.period()));
-        clock.pair(50_000_000, Settings.Mode.INTERPOLATE, false, 1.05f);
-        assertEquals(0, clock.interpolate(0));
-        clock.pair(50_000_000, Settings.Mode.INTERPOLATE, false, 0);
-        assertEquals(-.75f, clock.interpolate(0));
-        assertEquals(0, clock.interpolate(Cadence.STALL));
-        clock.pair(0, Settings.Mode.PREDICT, false, 0);
-        assertEquals(0, clock.predict(clock.period()));
+    private static View view(long time, float yaw) {
+        return new View(time, 1, yaw, 0, yaw, 0, 0, 0, 0,
+                new Matrix4f().perspective((float)Math.toRadians(110), 16f / 9f, .05f, 512));
     }
 
-    @Test void stationarySceneUsesTheWholePairEvenOnPerformance() {
-        var clock = new Cadence();
-        clock.configure(120);
-        clock.pair(50_000_000, Settings.Mode.PREDICT, true, 0);
-        for (int slot = 0; slot < 5; slot++) {
-            float phase = clock.interpolate(slot * clock.period());
-            assertEquals((slot - 5) / 6f, phase, .0001f);
-            clock.blended(phase);
-        }
-        assertTrue(clock.interpolate(5 * clock.period()) > -1f / 6);
-        assertEquals(0, clock.interpolate(Cadence.STALL));
-    }
-
-    @Test void shortStationaryGapDoesNotLeaveTheNextLongGapEmpty() {
-        var clock = new Cadence();
-        clock.configure(120);
-        clock.pair(50_000_000, Settings.Mode.PREDICT, true, 0);
-        for (int cycle = 0; cycle < 10; cycle++) {
-            clock.pair(10_000_000, Settings.Mode.PREDICT, true, 0);
-            float previous = -1;
-            for (int slot = 0; slot < 11; slot++) {
-                float phase = clock.interpolate(slot * clock.period());
-                assertTrue(phase > previous && phase < 0);
-                clock.blended(phase);
-                previous = phase;
+    @ParameterizedTest @ValueSource(ints = {120, 144, 165, 240, 360})
+    void steadyRotationTracksTimeAcrossJitterSkippedSourcesAndWrap(int refresh) {
+        long period = Math.round(1e9 / refresh);
+        for (float rate : new float[]{.01f, 1f, -1f}) {
+            var path = new Trajectory();
+            long start = 1_000_000_000L;
+            View prior = view(start - 50_000_000L, 176 - rate * 50);
+            View current = view(start, 176);
+            long next = start + 50_000_000L;
+            path.pair(current, prior, start, period, Settings.Mode.AUTO);
+            float last = 0;
+            for (int slot = 0; slot < refresh; slot++) {
+                long now = start + slot * period;
+                if (now >= next) {
+                    prior = current;
+                    current = view(next, (176 + (next - start) / 1e6f * rate) % 360);
+                    next += slot % 4 == 1 ? 56_000_000 : 47_000_000;
+                    path.pair(current, prior, current.time(), period, Settings.Mode.AUTO);
+                }
+                var pose = path.evaluate(current, prior, now, 100, null, false);
+                float yaw = current.yaw() + pose.applied().yaw();
+                if (slot != 0) assertEquals(rate * period / 1e6f, View.delta(last, yaw), .001f);
+                last = yaw;
             }
-            assertEquals(0, clock.interpolate(125_000_000));
-            clock.pair(90_000_000, Settings.Mode.PREDICT, true, 0);
         }
-        clock.pair(0, Settings.Mode.PREDICT, true, 0);
-        assertEquals(0, clock.interpolate(0));
-        clock.pair(50_000_000, Settings.Mode.PREDICT, false, 0);
-        assertEquals(0, clock.interpolate(0));
     }
 
-    @Test void interpolationReservesOneSlotForEveryRealArrival() {
-        var clock = new Cadence();
-        clock.configure(120);
-        int count = 0;
-        for (int frame = 0; frame < 80; frame++) {
-            clock.pair(12_500_000, Settings.Mode.INTERPOLATE, false, 0);
-            if (clock.interpolate(0) < 0) count++;
+    @ParameterizedTest @ValueSource(ints = {720, 960, 1440, 2160})
+    void landmarkCrossesPredictionToInterpolationWithoutTravelClamp(int height) {
+        var path = new Trajectory();
+        var before = view(950_000_000, -50);
+        var first = view(1_000_000_000, 0);
+        var second = view(1_050_000_000, 50);
+        long period = 8_333_333;
+        path.pair(first, before, first.time(), period, Settings.Mode.AUTO);
+        double focal = height * .5 * first.projection().m11();
+        for (int slot = 0; slot < 10; slot++) {
+            if (slot == 6) path.pair(second, first, second.time(), period, Settings.Mode.AUTO);
+            var source = slot < 6 ? first : second;
+            var motion = path.evaluate(source, slot < 6 ? before : first, first.time() + slot * period, 100, null, false);
+            double sourceEdge = Math.tan(Math.toRadians(30 - source.yaw())) * first.projection().m00();
+            var target = source.sourceFromTarget(motion.applied()).invert()
+                    .transformProject(new org.joml.Vector3f((float)sourceEdge, 0, 0));
+            double expected = focal * Math.tan(Math.toRadians(30 - (slot - 1) * period / 1e6));
+            assertEquals(expected, target.x * height * 8 / 9, .005);
         }
-        assertEquals(40, count);
+    }
+
+    @Test void boundedPredictionAndTrueReversal() {
+        var path = new Trajectory();
+        var first = view(1_000_000_000L, 0);
+        var second = view(first.time() + 50_000_000, 50);
+        var third = view(second.time() + 50_000_000, 40);
+        path.pair(second, first, second.time(), 8_333_333, Settings.Mode.PREDICT);
+        var prediction = path.evaluate(second, first, second.time() + 42_000_000, 100, null, false);
+        assertEquals(42, prediction.applied().yaw(), .001);
+        path.pair(third, second, third.time(), 8_333_333, Settings.Mode.AUTO);
+        var reverse = path.evaluate(third, second, third.time(), 100, null, false);
+        assertTrue(third.yaw() + reverse.applied().yaw() < 92);
+        assertTrue(path.evaluate(third, second, third.time() + 190_000_000, 100, null, false).phase() < 1.5);
     }
 
     @Test void yawTakesTheShortPathAndHistoryBreaksOnCuts() {
@@ -160,13 +164,13 @@ class CadenceTest {
         assertFalse(new View(50_000_001, 1, 40, 35, 350, 0, 0, 0, 0, projection).continuous(before));
         assertFalse(new View(50_000_001, 1, 40, 35, 40, 35, 4, 0, 0, projection).continuous(before));
         assertFalse(new View(50_000_001, 1, 40, 35, 40, 35, 0, 0, 0, new Matrix4f()).continuous(before));
-        var blend = flick.fastTurn(before, -.5f, 1080, 96, 100);
-        var first = flick.fastTurn(before, .25f, 1080, 96, 100);
-        var third = flick.fastTurn(before, .75f, 1080, 96, 100);
+        var blend = flick.turn(before, -.5f);
+        var first = flick.turn(before, .25f);
+        var third = flick.turn(before, .75f);
         assertTrue(blend.yaw() < 0 && blend.pitch() < 0);
         assertTrue(first.yaw() > 0 && first.pitch() > 0);
         assertEquals(3 * first.yaw(), third.yaw(), .0001);
-        assertTrue(Math.hypot(third.yaw(), third.pitch()) < 15);
+        assertEquals(37.5f, third.yaw());
     }
 
     @Test void lateMouseAimOnlyMovesItsOwnSnapshotAndRespectsClamps() {
@@ -177,12 +181,12 @@ class CadenceTest {
         assertNull(input.preview(next, .5f, 1080, 96, 100));
         assertNull(input.preview(frame, .5f, 1080, 96, 0));
         var preview = input.preview(frame, .2f, 1080, 96, 100);
-        assertTrue(preview.yaw() > 0 && preview.yaw() < 2);
+        assertEquals(2, preview.yaw());
         assertEquals(new View.Turn(2, 1), input.preview(frame, 1.2f, 1080, 96, 100));
         assertEquals(1, input.preview(frame, 1, 1080, 96, 125).pitch());
-        assertTrue(input.preview(frame, 1, 1080, 4, 100).yaw() < preview.yaw());
+        assertEquals(preview, input.preview(frame, 1, 1080, 4, 100));
         assertTrue(new View.Look(frame, 330, 89).preview(frame, .2f, 1080, 96, 100).yaw() < 0);
-        assertNull(next.fastTurn(frame, .5f, 1080, 96, 100));
+        assertEquals(1, next.turn(frame, .5f).yaw());
     }
 
     @ParameterizedTest
@@ -204,50 +208,18 @@ class CadenceTest {
         assertEquals(10 * Math.max(120 - rate, 0), fills);
     }
 
-    @ParameterizedTest
-    @ValueSource(ints = {120, 360})
-    void fillsThroughRateChangesOnEveryPreset(int refresh) {
-        int[] rates = {45, 54, 72, 90, 80, 63, 50, 27, 20, 15, 20, 45, 60};
-        for (Settings.Mode mode : Settings.Mode.values()) {
-            var clock = new Cadence();
-            clock.configure(refresh);
-            long arrival = 1_000_000_000L, lastReal = arrival, submitted = arrival;
-            float prediction = 0;
-            boolean held = false;
-            int source = 0, reals = 0, fills = 0;
-            for (int slot = 0; slot < refresh * 10; slot++) {
-                long now = 1_000_000_000L + slot * clock.period();
-                if (!held && now >= arrival) {
-                    long gap = arrival - submitted;
-                    clock.pair(gap == 0 ? 1_000_000_000L / rates[0] : gap, mode, false, prediction);
-                    submitted = arrival;
-                    arrival += 1_000_000_000L / rates[source++ % rates.length];
-                    held = true;
-                }
-                assertEquals(held ? REAL : FILL, clock.choose(now, held, now - submitted));
-                if (held) {
-                    float phase = clock.interpolate(now - submitted);
-                    if (phase < 0 && now < arrival) {
-                        assertTrue(phase > -1);
-                        clock.blended(phase);
-                        fills++;
-                    } else {
-                        held = false;
-                        lastReal = now;
-                        prediction = 0;
-                        reals++;
-                    }
-                } else {
-                    float phase = clock.predict(now - lastReal);
-                    assertTrue(phase > prediction && phase < 2);
-                    prediction = phase;
-                    fills++;
-                }
-                clock.presented(now, now + 500_000);
-            }
-            assertEquals(refresh * 10, reals + fills);
-            assertEquals(source, reals + (held ? 1 : 0));
-            assertTrue(reals > 350 && reals < 450);
+    @Test void timingModeControlsWorldDelayNotStationarity() {
+        for (var mode : Settings.Mode.values()) {
+            var timeline = new Trajectory();
+            var first = view(1_000_000_000, 0);
+            var second = view(1_050_000_000, 0);
+            timeline.pair(second, first, second.time(), 8_000_000, mode);
+            var result = timeline.evaluate(second, first, second.time(), 100, null, false);
+            assertEquals(switch (mode) {
+                case PREDICT -> 0f;
+                case AUTO -> -.16f;
+                case INTERPOLATE -> -1f;
+            }, result.phase(), .00001);
         }
     }
 

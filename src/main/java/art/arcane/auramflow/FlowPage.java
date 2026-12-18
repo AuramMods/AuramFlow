@@ -122,7 +122,7 @@ final class FlowPage implements OptionStorage<Settings> {
                         toggle("reset", "Restore defaults", "Apply to reset every page, including stored Custom tuning and meter position. Undo cancels this request.",
                                 config -> false, (config, value) -> reset = value, ALWAYS)));
 
-        var mode = choice("mode", "Camera timing", "Predict reacts immediately but can overshoot a turn. Blend waits for the next render before predicting. Auto waits up to one refresh. All three fill longer gaps.", Settings.Mode.class,
+        var mode = choice("mode", "Camera timing", "Predict adds no delay. Auto allows up to one refresh. Blend trails by one render (up to 50 ms) to use both frames. All three predict through gaps.", Settings.Mode.class,
                 config -> config.mode, (config, value) -> config.mode = value, on, "Auto", "Predict", "Blend");
         var depth = toggle("depth", "Use scene depth", "Use AuramBliss motion and depth for parallax. Turn off for a rotation-only comparison. Requires AuramBliss TAA.",
                 config -> config.depth, (config, value) -> config.depth = value, on);
@@ -131,7 +131,7 @@ final class FlowPage implements OptionStorage<Settings> {
                 config -> config.objects, (config, value) -> config.objects = value, scene);
         BooleanSupplier search = () -> scene.getAsBoolean() && objects.getValue();
         page(event, "motion", "Motion", group("camera_motion", mode,
-                slider("clamp", "Travel limit", "Clamp camera displacement in display pixels to keep fast turns from exposing wide borders.", 4, 256, " px",
+                slider("clamp", "Travel limit", "Limit uncertain depth motion in pixels. Camera turns follow your full view angle.", 4, 256, " px",
                         config -> config.maxMotion, (config, value) -> config.maxMotion = value, on),
                 slider("camera", "Camera strength", "100% follows the camera. Smaller values favor stability and can make the next real frame jump.", 0, 125, "%",
                         config -> config.camera, (config, value) -> config.camera = value, on), depth),
@@ -183,7 +183,7 @@ final class FlowPage implements OptionStorage<Settings> {
         page(event, "hud", "HUD", group("animations", minimap,
                 slider("map_strength", "Map strength", "Lower if the map overshoots when turning. Zero holds the last pose.", 0, 125, "%",
                         config -> config.mapStrength, (config, value) -> config.mapStrength = value, map),
-                slider("map_clamp", "Map turn limit", "Largest extra turn per map update. Smaller angles keep icons steadier on fast spins.", 1, 20, "°",
+                slider("map_clamp", "Map turn limit", "Limit estimated map motion when camera rotation is unavailable. Tracked turns stay aligned with the view.", 1, 20, "°",
                         config -> config.mapClamp, (config, value) -> config.mapClamp = value, map), menus, book,
                 slider("gui_strength", "Transition strength", "Scale intermediate menu and book motion. Zero disables these layer captures.", 0, 125, "%",
                         config -> config.guiStrength, (config, value) -> config.guiStrength = value, () -> on.getAsBoolean() && (menus.getValue() || book.getValue()))),

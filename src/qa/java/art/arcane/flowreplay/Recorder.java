@@ -77,7 +77,7 @@ public final class Recorder {
             moving = false;
             sequence = request;
         }
-        if (!request.startsWith("any") && !moving) {
+        if (!request.startsWith("any") && !request.startsWith("span") && !moving) {
             if (kind == FrameMeter.Kind.REAL) {
                 if (!frames.isEmpty()) glDeleteTextures(frames.remove(0).texture);
             } else {

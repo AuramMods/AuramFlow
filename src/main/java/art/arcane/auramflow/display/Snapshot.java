@@ -23,8 +23,12 @@ final class Snapshot {
     }
 
     boolean follows(Snapshot before) {
-        return before != null && id == before.id + 1 && before.width == width && before.height == height
-                && pipeline == before.pipeline && settings == before.settings && view.continuous(before.view);
+        return compatible(before) && id == before.id + 1 && settings == before.settings;
+    }
+
+    boolean compatible(Snapshot before) {
+        return before != null && id > before.id && before.width == width && before.height == height
+                && pipeline == before.pipeline && view.continuous(before.view);
     }
 
     int handGroups(Snapshot before) {
@@ -34,7 +38,7 @@ final class Snapshot {
     }
 
     boolean moving(Snapshot before, float change) {
-        if (!follows(before) || settings.camera == 0) return false;
+        if (!compatible(before) || settings.camera == 0) return false;
         float scale = Math.abs(change) * settings.camera / 100f;
         return view.pixels(before.view, scale, height) >= 0.015f
                 || surface != 0 && settings.depth && view.distance(before.view) * scale > 0.00015;

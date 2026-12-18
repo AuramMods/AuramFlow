@@ -27,6 +27,8 @@ public final class Replay {
     private long period, deadline;
     private int minimumRate, maximumRate;
     private float yawSpeed, strafe;
+    private long panStart;
+    private float panOrigin;
     private boolean movingCow;
     private boolean tooltip;
     private BookFixture book;
@@ -77,7 +79,7 @@ public final class Replay {
             deadline = Math.max(deadline + period, System.nanoTime() + period / 2);
         }
         if (yawSpeed != 0) {
-            player.setYRot(player.getYRot() + yawSpeed);
+            player.setYRot(panStart == 0 ? player.getYRot() + yawSpeed : panOrigin + (System.nanoTime() - panStart) * 1e-9f * yawSpeed);
             player.yRotO = player.getYRot();
         }
         if (strafe != 0) {
@@ -129,7 +131,7 @@ public final class Replay {
         try {
             String command = Files.readString(request).strip();
             Files.delete(request);
-            if (command.startsWith("sweep ")) {
+            if (command.startsWith("sweep ") || command.startsWith("pan ")) {
                 String[] arguments = command.split(" ");
                 String[] rates = arguments[1].split(":");
                 minimumRate = Integer.parseInt(rates[0]);
@@ -138,7 +140,9 @@ public final class Replay {
                 yawSpeed = Float.parseFloat(arguments[2]);
                 strafe = arguments.length == 5 ? Float.parseFloat(arguments[4]) : 0;
                 deadline = 0;
-                game.player.setYRot(Float.parseFloat(arguments[3]));
+                panOrigin = Float.parseFloat(arguments[3]);
+                panStart = command.startsWith("pan ") ? System.nanoTime() : 0;
+                game.player.setYRot(panOrigin);
                 game.player.yRotO = game.player.getYRot();
             } else if (command.startsWith("fov ")) {
                 game.options.fov().set(Integer.parseInt(command.substring(4)));

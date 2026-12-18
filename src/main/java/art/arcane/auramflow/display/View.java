@@ -9,8 +9,7 @@ record View(long time, int scene, float yaw, float pitch, float aimYaw, float ai
     record Look(View source, float yaw, float pitch) {
         Turn preview(View frame, float phase, int height, int limit, int strength) {
             if (source != frame || strength == 0) return null;
-            float progress = phase > 0 ? Math.min(1, .25f + .75f * phase) : 1;
-            return frame.turn(delta(frame.aimYaw, yaw), pitch - frame.aimPitch, progress, height, limit, strength);
+            return frame.turn(delta(frame.aimYaw, yaw), pitch - frame.aimPitch, strength / 100f);
         }
     }
 
@@ -30,15 +29,11 @@ record View(long time, int scene, float yaw, float pitch, float aimYaw, float ai
                 && Math.abs(vertical - (aimPitch - before.aimPitch)) < 2;
     }
 
-    Turn fastTurn(View before, float phase, int height, int limit, int strength) {
-        float horizontal = delta(before.yaw, yaw), vertical = pitch - before.pitch;
-        if (Math.max(Math.abs(horizontal), Math.abs(vertical)) <= 10) return null;
-        return turn(horizontal, vertical, phase, height, limit, strength);
+    Turn turn(View before, float phase) {
+        return turn(delta(before.yaw, yaw), pitch - before.pitch, phase);
     }
 
-    private Turn turn(float horizontal, float vertical, float phase, int height, int limit, int strength) {
-        double travel = Math.toDegrees(Math.atan2(2.0 * limit, height * Math.abs(projection.m11())));
-        float scale = phase * (float)Math.min(strength / 100.0, travel / Math.max(.001, Math.hypot(horizontal, vertical)));
+    Turn turn(float horizontal, float vertical, float scale) {
         return new Turn(horizontal * scale, Math.max(-90 - pitch, Math.min(90 - pitch, vertical * scale)));
     }
 
@@ -58,7 +53,7 @@ record View(long time, int scene, float yaw, float pitch, float aimYaw, float ai
     }
 
     Matrix4f sourceFromTarget(View before, float fraction) {
-        return sourceFromTarget(new Turn(clamp(delta(before.yaw, yaw) * fraction), clamp((pitch - before.pitch) * fraction)));
+        return sourceFromTarget(turn(before, fraction));
     }
 
     Matrix4f sourceFromTarget(Turn turn) {
@@ -68,5 +63,4 @@ record View(long time, int scene, float yaw, float pitch, float aimYaw, float ai
                 .rotateX(-(pitch + turn.pitch) * radians).mul(new Matrix4f(projection).invert());
     }
 
-    private static float clamp(float degrees) { return Math.max(-10, Math.min(10, degrees)); }
 }

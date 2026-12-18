@@ -26,9 +26,8 @@ final class Presenter implements Runnable {
     private boolean scanning;
     private Snapshot previous, current, held;
     volatile View.Look look;
-    private View.Turn lastPreview;
+    private final Trajectory trajectory = new Trajectory();
     private float lastPrediction;
-    private long lastReal;
     private volatile boolean stopping;
     volatile boolean failed;
 
@@ -84,10 +83,6 @@ final class Presenter implements Runnable {
         finally { output.timer.end(); }
     }
 
-    private FrameMeter.Kind kind(Settings config, boolean worldMotion) {
-        return worldMotion && config.debug == Settings.Debug.NORMAL ? FrameMeter.Kind.GENERATED : FrameMeter.Kind.REPEAT;
-    }
-
     @Override public void run() {
         try {
             output.attach();
@@ -118,13 +113,7 @@ final class Presenter implements Runnable {
         long now = System.nanoTime();
         clock.configure(next.fps);
         measure(held, now);
-        boolean continuous = held.follows(current) && held.fps == current.fps;
-        stationary = continuous && (!held.moving(current, 1) || held.view.idleSway(current.view, held.height));
-        long gap = continuous ? held.view.time() - current.view.time() : 0;
-        clock.pair(gap, held.settings.mode, stationary, lastPreview == null ? lastPrediction : 1);
-        sceneChanged = false;
-        scanning = stationary && clock.interpolate(0) < 0 && held.settings.debug == Settings.Debug.NORMAL;
-        if (scanning) output.warp().scan(held, current);
+        clock.pair(held.compatible(current) ? held.view.time() - current.view.time() : 0);
     }
 
     private void step() {
@@ -144,65 +133,61 @@ final class Presenter implements Runnable {
                 long remaining = clock.deadline() - now;
                 LockSupport.parkNanos(remaining > 1_000_000L ? remaining * 65 / 100 : remaining);
             }
-            case REAL -> presentPair(now);
-            case FILL -> predict(now);
+            case REAL, FILL -> present(now);
         }
     }
 
-    private void presentPair(long now) {
-        float fraction = clock.interpolate(now - held.submitted);
-        View.Look input = look;
-        boolean turning = input != null && input.source() == held.view && held.settings.camera > 0;
-        if (!turning && fraction < 0 && pending.get() == null && held.settings.debug == Settings.Debug.NORMAL) {
-            if (scanning && output.warp().scanReady()) {
-                sceneChanged = output.warp().sceneChanged();
-                scanning = false;
-            }
-            if (!stationary || sceneChanged || scanning) {
-                synthesize(held, current, fraction, true, null);
-                if (!stopping && pending.get() == null && System.nanoTime() - held.submitted < Cadence.STALL) {
-                    output.renderStart = held.renderStart;
-                    output.swap(kind(held.settings, !stationary || sceneChanged), held.id, held.submitted, fraction);
-                    clock.blended(fraction);
-                    clock.presented(now, System.nanoTime());
-                    return;
-                }
-            }
-        }
+    private void advance() {
         previous = current;
         current = held;
         held = null;
-        lastPrediction = 0;
-        lastPreview = null;
-        lastReal = now;
-        if (current.settings.debug != Settings.Debug.NORMAL) output.warp().draw(current, current.follows(previous) ? previous : current, 0, false, null);
-        else output.real(current.composite, current.width, current.height, current.width, current.height);
+        boolean continuous = current.compatible(previous);
+        trajectory.pair(current.view, continuous ? previous.view : null, current.submitted, clock.period(), current.settings.mode);
+        stationary = continuous && (!current.moving(previous, 1) || current.view.idleSway(previous.view, current.height));
+        sceneChanged = false;
+        scanning = stationary && current.follows(previous) && current.settings.debug == Settings.Debug.NORMAL;
+        if (scanning) output.warp().scan(current, previous);
+    }
+
+    private void present(long now) {
+        boolean fresh = held != null;
+        if (fresh) advance();
+        var settings = current.settings;
+        Snapshot before = current.compatible(previous) ? previous : current;
+        boolean nativeFrame = fresh && (before == current || current.view.time() - before.view.time() <= clock.period());
+        boolean normal = settings.debug == Settings.Debug.NORMAL;
+        View.Look input = look;
+        View.Turn preview = input == null || !normal ? null
+                : input.preview(current.view, 1, current.height, settings.maxMotion, settings.camera);
+        var motion = trajectory.evaluate(current.view, before.view, now, settings.camera, preview, nativeFrame);
+        float phase = motion.phase();
+        View.Turn turn = motion.applied();
+        if (scanning && output.warp().scanReady()) {
+            sceneChanged = output.warp().sceneChanged();
+            scanning = false;
+        }
+        boolean offset = Math.abs(turn.yaw()) + Math.abs(turn.pitch()) > .0001f;
+        boolean translated = current.follows(before) && settings.depth && current.surface != 0 && settings.camera != 0
+                && current.view.distance(before.view) > .00015;
+        boolean scene = stationary && phase < 0 && (sceneChanged || scanning);
+        boolean warp = offset || translated && phase != 0 || scene;
+        boolean changed = motion.rotated() || (translated || scene && sceneChanged) && (fresh || phase != lastPrediction);
+        if (fresh && !warp && normal) output.real(current.composite, current.width, current.height, current.width, current.height);
+        else synthesize(current, before, phase, warp, turn);
+        FrameMeter.Kind kind = normal && warp && changed ? FrameMeter.Kind.GENERATED
+                : fresh && !warp ? FrameMeter.Kind.REAL : FrameMeter.Kind.REPEAT;
         output.renderStart = current.renderStart;
-        output.swap(FrameMeter.Kind.REAL, current.id, current.submitted, 0);
+        if (FrameMeter.INSTANCE.recording()) {
+            var view = current.view;
+            FrameMeter.INSTANCE.motion(new FrameMeter.Motion(view.time(), motion.time(), view.yaw(), view.pitch(),
+                    motion.requested().yaw(), motion.requested().pitch(), turn.yaw(), turn.pitch(),
+                    view.projection().m00(), view.projection().m11()));
+        }
+        output.swap(kind, current.id, current.submitted, phase);
+        lastPrediction = phase;
         long returned = System.nanoTime();
         clock.presented(now, returned);
         if (returned - now > 2 * clock.period()) load.observe(returned, clock.period(), 0, true);
-    }
-
-    private void predict(long now) {
-        float fraction = clock.predict(now - lastReal);
-        View.Look input = look;
-        var settings = current.settings;
-        View.Turn preview = input == null || settings.debug != Settings.Debug.NORMAL ? null
-                : input.preview(current.view, fraction, current.height, settings.maxMotion, settings.camera);
-        boolean worldMotion = preview != null ? !preview.equals(lastPreview)
-                : !stationary && current.moving(previous, fraction - lastPrediction);
-        if (pending.get() != null) return;
-        synthesize(current, previous == null ? current : previous, fraction, worldMotion, preview);
-        if (pending.get() != null || stopping) return;
-        if (System.nanoTime() - current.submitted >= Cadence.STALL) {
-            FrameMeter.INSTANCE.late();
-            return;
-        }
-        output.swap(kind(current.settings, worldMotion), current.id, current.submitted, fraction);
-        lastPreview = preview;
-        if (worldMotion) lastPrediction = fraction;
-        clock.presented(now, System.nanoTime());
     }
 
     void close() {
