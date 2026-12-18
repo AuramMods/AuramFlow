@@ -5,7 +5,7 @@ public final class FrameMeter {
     public enum Kind { REAL, GENERATED, REPEAT }
     public record Motion(long viewNanos, long sampleNanos, float sourceYaw, float sourcePitch,
                          float requestedYaw, float requestedPitch, float appliedYaw, float appliedPitch,
-                         float projectionX, float projectionY) {}
+                         float projectionX, float projectionY, long sampledNanos, long inputNanos) {}
     private Motion motion;
     public record Timing(long deadlineNanos, long startNanos, long drawEndNanos, long swapNanos, long readyNanos,
                          long copyCpuNanos, long copyGpuNanos, long pairGpuNanos, long drawGpuNanos, long blitGpuNanos,

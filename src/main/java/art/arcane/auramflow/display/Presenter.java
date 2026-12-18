@@ -177,9 +177,9 @@ final class Presenter implements Runnable {
             } finally { output.reconstruction.end(); }
         } else if (fresh) scanning = false;
         View.Look input = look;
-        View.Turn preview = input == null || !normal ? null
-                : input.preview(current.view, 1, current.height, settings.maxMotion, settings.camera);
-        var motion = trajectory.evaluate(current.view, before.view, target, settings.camera, preview, nativeFrame);
+        long sampled = System.nanoTime();
+        View.Turn preview = input == null || !normal ? null : input.preview(current.view, before.view, sampled, settings.camera);
+        var motion = trajectory.evaluate(current.view, before.view, target, stationary && preview == null ? 0 : settings.camera, preview, nativeFrame);
         float phase = motion.phase();
         View.Turn turn = motion.applied();
         if (scanning && output.warp().scanReady()) {
@@ -191,7 +191,7 @@ final class Presenter implements Runnable {
                 && current.view.distance(before.view) > .00015;
         boolean scene = stationary && phase < 0 && (sceneChanged || scanning);
         boolean warp = offset || translated && phase != 0 || scene;
-        boolean changed = motion.rotated() || (translated || scene && sceneChanged) && (fresh || phase != lastPrediction);
+        boolean changed = offset && motion.rotated() || (translated || scene && sceneChanged) && (fresh || phase != lastPrediction);
         if (fresh && !warp && normal) {
             output.blit.begin();
             try { output.real(current.composite, current.width, current.height, current.width, current.height); }
@@ -216,7 +216,7 @@ final class Presenter implements Runnable {
             var view = current.view;
             FrameMeter.INSTANCE.motion(new FrameMeter.Motion(view.time(), motion.time(), view.yaw(), view.pitch(),
                     motion.requested().yaw(), motion.requested().pitch(), turn.yaw(), turn.pitch(),
-                    view.projection().m00(), view.projection().m11()));
+                    view.projection().m00(), view.projection().m11(), sampled, preview == null ? 0 : input.time()));
             FrameMeter.INSTANCE.timing(new FrameMeter.Timing(target, now, finished, swap, current.ready,
                     current.captureCpu, current.copyCost, pairGpu, drawGpu, blitGpu, waitNanos + swap - finished,
                     deferred, discarded, clock.misses(), clock.lead(), load.reason(now)));

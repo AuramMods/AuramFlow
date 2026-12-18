@@ -26,7 +26,7 @@ public final class Display {
     private Presenter presenter;
     private Snapshot writing;
     private GpuTimer captureTimer, compositeTimer;
-    private View view;
+    private View view, aimSource;
     private long sequence, refreshAt;
     private int refresh, target;
     private int surface, pipeline;
@@ -242,11 +242,19 @@ public final class Display {
     }
 
     public static void mouseTurn(Minecraft game) {
-        if (active == null || active.presenter == null || active.view == null || game.player == null) return;
-        if (game.screen != null || game.getOverlay() != null || !game.isWindowActive() || !game.mouseHandler.isMouseGrabbed()
-                || game.getCameraEntity() != game.player || !game.options.getCameraType().isFirstPerson()
-                || game.gameRenderer.getMainCamera().isDetached() || active.view.scene() != System.identityHashCode(game.level)) return;
-        active.presenter.look = new View.Look(active.view, game.player.getYRot(), game.player.getXRot());
+        if (active == null || active.presenter == null || active.aimSource == null) return;
+        if (!canAim(game) || !game.mouseHandler.isMouseGrabbed() || active.aimSource.scene() != System.identityHashCode(game.level)) {
+            releaseMouse();
+            return;
+        }
+        var presenter = active.presenter;
+        presenter.look = View.Look.processed(active.aimSource, System.nanoTime(), game.player.getYRot(), game.player.getXRot(), presenter.look);
+    }
+
+    private static boolean canAim(Minecraft game) {
+        return game.player != null && game.screen == null && game.getOverlay() == null && !game.isPaused()
+                && game.isWindowActive() && game.getCameraEntity() == game.player && game.options.getCameraType().isFirstPerson()
+                && !game.gameRenderer.getMainCamera().isDetached();
     }
 
     public static void releaseMouse() {
@@ -282,6 +290,8 @@ public final class Display {
         view = new View(now, System.identityHashCode(game.level), camera.getYRot(), camera.getXRot(),
                 subject == null ? camera.getYRot() : subject.getYRot(), subject == null ? camera.getXRot() : subject.getXRot(),
                 position.x, position.y, position.z, new Matrix4f(projection));
+        aimSource = canAim(game) ? view : null;
+        if (aimSource == null) releaseMouse();
     }
 
     public static void world() {
@@ -393,6 +403,7 @@ public final class Display {
     }
 
     private void stop() {
+        aimSource = null;
         if (presenter == null) return;
         presenter.discard(writing);
         writing = null;

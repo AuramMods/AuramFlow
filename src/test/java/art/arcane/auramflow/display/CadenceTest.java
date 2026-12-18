@@ -209,20 +209,22 @@ class CadenceTest {
         assertEquals(37.5f, third.yaw());
     }
 
-    @Test void lateMouseAimOnlyMovesItsOwnSnapshotAndRespectsClamps() {
-        var projection = new Matrix4f().perspective(1.2f, 1.6f, .05f, 512);
-        var frame = new View(1, 1, 359, 89, 359, 89, 0, 0, 0, projection);
-        var next = new View(50_000_001, 1, 1, 90, 1, 90, 0, 0, 0, projection);
-        var input = new View.Look(frame, 1, 90);
-        assertNull(input.preview(next, .5f, 1080, 96, 100));
-        assertNull(input.preview(frame, .5f, 1080, 96, 0));
-        var preview = input.preview(frame, .2f, 1080, 96, 100);
-        assertEquals(2, preview.yaw());
-        assertEquals(new View.Turn(2, 1), input.preview(frame, 1.2f, 1080, 96, 100));
-        assertEquals(1, input.preview(frame, 1, 1080, 96, 125).pitch());
-        assertEquals(preview, input.preview(frame, 1, 1080, 4, 100));
-        assertTrue(new View.Look(frame, 330, 89).preview(frame, .2f, 1080, 96, 100).yaw() < 0);
-        assertEquals(1, next.turn(frame, .5f).yaw());
+    @Test void latestProcessedAimSurvivesGpuLagWithoutRepeatingOnHandoff() {
+        var older = view(5_000_000, 356);
+        var frame = view(25_000_000, 359);
+        var input = View.Look.processed(frame, 30_000_000, 1, 89, null);
+        var next = new View(50_000_001, 1, 1, 89, 1, 89, 0, 0, 0, frame.projection());
+        assertEquals(5, input.preview(older, older, 36_000_000, 100).yaw());
+        assertEquals(new View.Turn(2, 89), input.preview(frame, older, 40_000_000, 100));
+        assertEquals(90, input.preview(frame, older, 40_000_000, 125).pitch());
+        assertEquals(new View.Turn(0, 0), input.preview(next, frame, 60_000_000, 100));
+        assertNull(input.preview(frame, older, 40_000_000, 0));
+        assertNull(input.preview(frame, older, 240_000_000, 100));
+        assertNull(input.preview(view(50_000_001, 20), frame, 70_000_000, 100));
+        assertEquals(2, input.preview(frame, older, 225_000_000, 100).yaw());
+        assertNull(input.preview(view(225_000_001, 1), frame, 226_000_000, 100));
+        var reverse = View.Look.processed(frame, 45_000_000, 350, 0, input);
+        assertTrue(reverse.preview(frame, older, 46_000_000, 100).yaw() < -9);
     }
 
     @ParameterizedTest

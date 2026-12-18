@@ -16,6 +16,7 @@ import java.util.concurrent.CompletableFuture;
 import static org.lwjgl.opengl.GL32C.*;
 
 public final class Recorder {
+    public static boolean suppressAim;
     private record Image(int texture, int width, int height, String name) {}
     private static final ArrayList<Image> frames = new ArrayList<>();
     private static final StringBuilder trace = new StringBuilder();
