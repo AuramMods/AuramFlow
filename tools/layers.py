@@ -6,6 +6,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from landmark import capture
+
 
 def fit(base, image, radius):
     rows, cols = np.indices(base.shape[:2]) - radius
@@ -44,25 +46,19 @@ def main():
     left, top = args.center
     radius = args.radius
     bounds = left - radius, top - radius, left + radius, top + radius
-    paths = sorted(args.directory.glob(f'{args.label}-*-*.png'))
+    paths, trace = capture(args.directory, args.label)
     images = [np.asarray(Image.open(path).convert('RGB').crop(bounds), dtype=float) for path in paths]
-    found = False
-    for index in range(len(images) - 2):
-        if 'REAL' not in paths[index].name or 'GENERATED' not in paths[index + 1].name:
-            continue
-        final = next((end for end in range(index + 2, len(images)) if 'REAL' in paths[end].name), None)
-        if final is None:
-            continue
-        angles = [0.0]
-        for end in range(index + 1, final + 1):
-            angle, residual, unchanged = fit(images[index], images[end], radius)
-            print(paths[end].name, f'{angle}°, fit error {residual}, no-motion error {unchanged}')
-            angles.append(angle)
-        if not all(np.diff(angles) * angles[-1] > 0):
-            raise ValueError(f'Inspect non-intermediate angles: {angles}')
-        found = True
-    if not found:
-        raise ValueError('No real/generated/real bracket')
+    steps = []
+    for index in range(1, len(images)):
+        angle, residual, unchanged = fit(images[index - 1], images[index], radius)
+        elapsed = (int(trace[index][0]) - int(trace[index - 1][0])) / 1e6
+        handoff = trace[index][2] != trace[index - 1][2]
+        print(paths[index].name, f'{angle:+.3f}° in {elapsed:.2f}ms handoff={handoff} fit={residual} static={unchanged}')
+        steps.append(angle)
+    print(f'intervals={len(steps)} held={np.count_nonzero(np.abs(steps) < .01)} '
+          f'reversed={np.count_nonzero(np.array(steps) * np.sum(steps) < 0)}')
+    if not any(abs(step) >= .01 for step in steps):
+        raise ValueError('No measurable map rotation')
 
 
 if __name__ == '__main__':

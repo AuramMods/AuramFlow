@@ -151,7 +151,7 @@ final class Warp implements AutoCloseable {
         glActiveTexture(GL_TEXTURE8);
         if (groups != 0) {
             if (hands == null) hands = new HandMotion();
-            hands.bind(source.id);
+            hands.bind(source, before);
         } else glBindTexture(GL_TEXTURE_2D, source.world);
         glViewport(0, 0, source.width, source.height);
         glUseProgram(program);

@@ -3,6 +3,7 @@ in vec2 uv;
 in vec4 leftHand;
 in vec4 rightHand;
 flat in vec2 tracked;
+flat in vec2 handPhase;
 flat in vec4 handBounds;
 out vec4 color;
 uniform sampler2D world;
@@ -103,7 +104,7 @@ bool handSample(vec4 base, vec2 rotation, vec2 size, out vec3 result) {
     bool left = uv.x < .5;
     if ((left ? tracked.x : tracked.y) == 0.0) return false;
     vec4 points = left ? leftHand : rightHand;
-    bool older = movement.y < -.5;
+    bool older = (left ? handPhase.x : handPhase.y) < -.5;
     vec2 point = older ? points.zw : points.xy;
     if (policy.z == 2 && (point.x < .5) != left) return false;
     if (point.x > 0.0 && point.x < 1.0 && point.y < 1.0 && point.y > -.15) {
@@ -159,6 +160,11 @@ void main() {
     vec3 original = texture(world, uv).rgb;
     vec3 finalPixel = texture(composite, uv).rgb;
     vec4 base = policy.x > 0 ? texture(surface, uv) : vec4(0,0,1,1);
+    vec3 hand;
+    if (policy.y == 0 && policy.z != 0 && handSample(base,rotation,size,hand)) {
+        color = vec4(composeHand(size,hand,original,finalPixel),1.0);
+        return;
+    }
     if (!inside(uv + rotation) && policy.y == 0 && !locked(base.w)) {
         vec2 prior = priorPoint(uv + rotation);
         vec3 uncovered = policy.x == 2 && position.w > 0.0 && inside(prior) && !locked(texture(priorSurface,prior).w)
@@ -167,11 +173,6 @@ void main() {
         return;
     }
     if (policy.y == 0 && policy.x > 0) {
-        vec3 hand;
-        if (policy.z != 0 && handSample(base,rotation,size,hand)) {
-            color = vec4(composeHand(size,hand,original,finalPixel),1.0);
-            return;
-        }
         vec4 candidate = movement.z > 0.0 ? base : texture(surface,uv + rotation);
         if (base.w == 9.0 || (candidate.w == 9.0 && !locked(base.w))) {
             color = vec4(compose(size,portalSample(base,candidate,rotation,size,original),original,finalPixel),1.0);

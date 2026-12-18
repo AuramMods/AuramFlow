@@ -9,6 +9,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class HandMotionTest {
     private final Settings settings = new Settings();
 
+    @Test void accelerationNeedsContinuousSamplesAtComparableIntervals() {
+        assertEquals(1.5f, HandMotion.ratio(21, 21, 20, 30));
+        assertEquals(0, HandMotion.ratio(20, 21, 20, 30));
+        assertEquals(0, HandMotion.ratio(21, 21, 0, 5));
+        assertEquals(0, HandMotion.ratio(21, 21, 10, 45));
+        assertEquals(0, HandMotion.ratio(21, 21, 45, 10));
+    }
+
     private Snapshot frame(int id, int main, int off) {
         var frame = new Snapshot();
         frame.settings = settings;

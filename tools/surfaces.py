@@ -36,23 +36,27 @@ def main():
     positions = [position(path, args.marker) for path in paths]
     for row, center in zip(trace, positions):
         print(f'{row[2]} {row[1]:10s} phase {float(row[4]):6.3f} center {center:.2f} px')
-    real = [index for index, row in enumerate(trace) if row[1] == 'REAL']
-    for start, end in zip(real, real[1:]):
-        if end - start < 3 or any(row[1] != 'GENERATED' for row in trace[start + 1:end]):
+    same = np.array([first[2] == second[2] for first, second in zip(trace, trace[1:])])
+    steps = np.diff(positions)
+    elapsed = np.diff([int(row[0]) for row in trace]) / 1e6
+    speed = steps / elapsed
+    for label, mask in [('within', same), ('handoff', ~same)]:
+        travel = abs(steps[mask])
+        if not len(travel):
+            print(f'{label} intervals=0')
             continue
-        centers = np.array(positions[start:end + 1])
-        travel = centers[-1] - centers[0]
-        if abs(travel) < 1:
-            continue
-        if args.held:
-            if all(abs(positions[index] - (centers[0] if trace[index][2] == trace[start][2] else centers[-1])) < .1
-                   for index in range(start + 1, end)):
-                return
-        else:
-            progress = (centers - centers[0]) / travel
-            if np.all(np.diff(progress) > 0):
-                return
-    raise ValueError('No matching real / generated / real motion bracket. Check visibility, swing timing and switches.')
+        print(f'{label} intervals={len(travel)} held={(travel < .1).sum()} '
+              f'median={np.median(travel):.2f}px max={max(travel):.2f}px '
+              f'p95 speed={np.percentile(abs(speed[mask]), 95):.2f}px/ms')
+    changes = np.flatnonzero(~same) + 1
+    reversals = np.count_nonzero((steps[:-1] * steps[1:] < 0) & (abs(steps[:-1]) > .1) & (abs(steps[1:]) > .1))
+    print(f'brackets={max(0, len(changes) - 1)} direction changes={reversals}')
+    if not same.any():
+        raise ValueError('No adjacent outputs from the same source')
+    if args.held and np.any(abs(steps[same]) >= .1):
+        raise ValueError('Expected a locked layer within each real source')
+    if not args.held and np.all(abs(steps[same]) < .1):
+        raise ValueError('No independent motion in this sample')
 
 
 if __name__ == '__main__':

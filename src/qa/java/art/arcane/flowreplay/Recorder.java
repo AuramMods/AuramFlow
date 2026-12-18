@@ -78,12 +78,12 @@ public final class Recorder {
             moving = false;
             sequence = request;
         }
-        if (!request.startsWith("any") && !request.startsWith("span") && !moving) {
+        if (!request.startsWith("any") && !request.startsWith("span") && !request.startsWith("ui") && !moving) {
             if (kind == FrameMeter.Kind.REAL) {
                 if (!frames.isEmpty()) glDeleteTextures(frames.remove(0).texture);
             } else {
                 if (frames.isEmpty()) return;
-                moving = kind == FrameMeter.Kind.GENERATED || request.startsWith("ui");
+                moving = kind == FrameMeter.Kind.GENERATED;
                 if (!moving) {
                     glDeleteTextures(frames.remove(0).texture);
                     return;
