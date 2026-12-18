@@ -40,6 +40,13 @@ dependencies {
 
 test { useJUnitPlatform() }
 
+tasks.register('reference', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'art.arcane.auramflow.display.Reference'
+    if (System.getProperty('os.name').startsWith('Mac')) jvmArgs '-XstartOnFirstThread'
+}
+
 mixin {
     add sourceSets.main, 'auramflow.refmap.json'
     config 'auramflow.mixins.json'

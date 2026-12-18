@@ -1,0 +1,257 @@
+package art.arcane.auramflow.display;
+
+import art.arcane.auramflow.Settings;
+import org.joml.Matrix4f;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.Locale;
+
+import static org.lwjgl.glfw.GLFW.*;
+import static org.lwjgl.opengl.GL32C.*;
+
+public final class Reference {
+    private static final long START = 1_000_000_000L;
+    private final int width, height;
+    private final ByteBuffer image, overlay, pixels, latest;
+    private final FloatBuffer motion;
+    private final Matrix4f projection;
+    private final Settings settings = new Settings();
+    private final String variant;
+    private final Path directory;
+    private final boolean timing;
+    private long serial;
+
+    private Reference(String[] arguments) throws IOException {
+        directory = Files.createDirectories(Path.of(arguments[0]));
+        variant = arguments[1];
+        settings.mode = Settings.Mode.valueOf(arguments[2]);
+        timing = arguments[3].equals("timing");
+        width = Integer.parseInt(arguments[4]);
+        height = width * 9 / 16;
+        image = BufferUtils.createByteBuffer(width * height * 4).order(java.nio.ByteOrder.BIG_ENDIAN);
+        overlay = BufferUtils.createByteBuffer(image.capacity()).order(java.nio.ByteOrder.BIG_ENDIAN);
+        latest = BufferUtils.createByteBuffer(image.capacity());
+        pixels = BufferUtils.createByteBuffer(image.capacity());
+        motion = BufferUtils.createFloatBuffer(image.capacity());
+        projection = new Matrix4f().perspective((float)Math.toRadians(110), (float)width / height, .05f, 512);
+        settings.objects = !variant.equals("off");
+        settings.hands = !variant.equals("off");
+        if (arguments.length > 5) settings.spacing = Integer.parseInt(arguments[5]);
+    }
+
+    public static void main(String[] arguments) throws IOException {
+        Locale.setDefault(Locale.ROOT);
+        var suite = new Reference(arguments);
+        if (!glfwInit()) throw new IllegalStateException("GLFW init failed");
+        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
+        glfwWindowHint(GLFW_COCOA_RETINA_FRAMEBUFFER, GLFW_FALSE);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+        glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+        long window = glfwCreateWindow(suite.width, suite.height, "Flow reference", 0, 0);
+        if (window == 0) throw new IllegalStateException("No GL context");
+        try {
+            glfwMakeContextCurrent(window);
+            GL.createCapabilities();
+            System.out.println(glGetString(GL_RENDERER) + " " + glGetString(GL_VERSION));
+            suite.run("spin", 20, 120, 48);
+            suite.run("entity", 60, 360, 72);
+            suite.run("weather", 60, 360, 72);
+            suite.run("hand", 20, 120, 48);
+            if (!arguments[3].equals("quick")) {
+                for (int rate : new int[]{120, 240, 360}) suite.run("mixed", 0, rate, rate / 2);
+                suite.run("reverse", 55, 360, 120);
+                suite.run("interrupted", 60, 360, 108);
+                suite.run("portal", 20, 120, 42);
+            }
+        } finally {
+            glfwDestroyWindow(window);
+            glfwTerminate();
+        }
+    }
+
+    private float yaw(String scene, long time) {
+        double seconds = (time - START) * 1e-9;
+        return switch (scene) {
+            case "spin" -> (float)(1000 * seconds);
+            case "reverse" -> (float)(400 * (.15 - Math.abs(.15 - seconds)));
+            case "mixed", "interrupted", "portal" -> (float)(95 * seconds - 15);
+            default -> 0;
+        };
+    }
+
+    private void paint(String scene, long time, long previous, boolean upload) {
+        image.clear();
+        overlay.clear();
+        motion.clear();
+        double seconds = (time - START) * 1e-9;
+        double angle = yaw(scene, time), prior = yaw(scene, previous);
+        double focal = projection.m11() * height * .5;
+        boolean mixed = scene.equals("mixed");
+        boolean entity = mixed || scene.equals("entity");
+        boolean weather = mixed || scene.equals("weather");
+        boolean hands = mixed || scene.equals("hand");
+        boolean portal = mixed || scene.equals("portal");
+        for (int column = 0; column < width; column++) {
+            double ray = Math.atan((column + .5 - width * .5) / focal);
+            double bearing = Math.toDegrees(ray) + angle;
+            double world = width * .5 + focal * Math.tan(Math.toRadians(bearing));
+            double oldRay = Math.toRadians(bearing - prior);
+            float dx = (float)((Math.tan(oldRay) - Math.tan(ray)) * focal / width);
+            double scale = Math.cos(ray) / Math.cos(oldRay);
+            for (int row = 0; row < height; row++) {
+                int index = (row * width + column) * 4;
+                double east = world * 320 / width, up = (row + .5) * 180 / height;
+                double screen = (column + .5) * 320 / width;
+                int tone = 42 + Math.floorMod((int)Math.floor(bearing * .42), 3) * 18;
+                int rgb = tone * 0x010101;
+                int kind = 1;
+                float depth = 30;
+                if (Math.floorMod((int)Math.floor(bearing), 40) < 12) rgb = 0x1937ef;
+                if (portal && east > 38 && east < 84 && up > 44 && up < 105) {
+                    kind = 9;
+                    depth = 3;
+                    rgb = east < 41 || east > 81 || up < 47 || up > 102 ? 0x8740ba : 0x5f268a;
+                }
+                double body = east - 108 - seconds * 380;
+                if (entity && body >= 0 && body < 39 && up > 49 && up < 104) {
+                    kind = 4;
+                    depth = 6;
+                    rgb = 0xe01818 + (Math.floorMod((int)body / 3 * 17 + (int)up / 4 * 11, 37) << 8);
+                }
+                if (entity && east > 157 && east < 164 && up < 117) {
+                    kind = 1;
+                    depth = 2;
+                    rgb = 0x969696;
+                }
+                if (weather && up < 132 && (east % 34 + 34) % 34 < 5 &&
+                        ((up + 360 * seconds + Math.floor(east / 34) * 13) % 42 + 42) % 42 < 14) {
+                    kind = 7;
+                    depth = 1;
+                    rgb = 0x24e5de;
+                }
+                if (hands && up < 74 && Math.abs(screen - 242 - 29 * Math.sin(seconds * 9) + up * (.4 + .3 * Math.sin(seconds * 8))) < 10) {
+                    kind = 8;
+                    depth = .25f;
+                    rgb = 0xf1cf20;
+                }
+                boolean hud = screen > 146 && screen < 174 && up > 87 && up < 92;
+                image.putInt(index, (rgb << 8) | kind);
+                overlay.putInt(index, hud ? 0xffffff0a : (rgb << 8) | kind);
+                if (upload) {
+                    motion.put(index, dx);
+                    motion.put(index + 1, (float)(((row + .5) / height - .5) * (scale - 1)));
+                    motion.put(index + 2, depth);
+                    motion.put(index + 3, kind);
+                }
+            }
+        }
+    }
+
+    private Snapshot frame() {
+        var frame = new Snapshot();
+        frame.width = width;
+        frame.height = height;
+        frame.settings = settings;
+        frame.world = Snapshot.allocate(false, width, height);
+        frame.composite = Snapshot.allocate(false, width, height);
+        frame.surface = Snapshot.allocate(true, width, height);
+        return frame;
+    }
+
+    private void source(Snapshot frame, String scene, long time, long previous) {
+        paint(scene, time, previous, true);
+        if (!timing) latest.put(0, overlay, 0, overlay.capacity());
+        frame.id = ++serial;
+        frame.hands = scene.equals("hand") || scene.equals("mixed") ? new Snapshot.Hands(1, 0) : null;
+        float heading = yaw(scene, time);
+        frame.view = new View(time, 1, heading, 0, heading, 0, 0, 0, 0, projection);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, frame.world);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, image);
+        glBindTexture(GL_TEXTURE_2D, frame.composite);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, overlay);
+        glBindTexture(GL_TEXTURE_2D, frame.surface);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_FLOAT, motion);
+    }
+
+    private void run(String scene, int rate, int refresh, int count) throws IOException {
+        var path = new Trajectory();
+        var before = frame();
+        var current = frame();
+        long period = Math.round(1e9 / refresh);
+        long next = START;
+        long gap = Math.round(1e9 / (rate == 0 ? 60 : rate));
+        source(current, scene, START - gap, START - gap * 2);
+        String label = scene + "-" + refresh;
+        try (var warp = new Warp(); var pair = new GpuTimer(); var draw = new GpuTimer();
+             var log = Files.newBufferedWriter(directory.resolve(label + ".csv"));
+             var frames = FileChannel.open(directory.resolve(label + ".rgba"), StandardOpenOption.CREATE,
+                     StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+            warp.light(variant.equals("light"));
+            boolean stationary = false;
+            log.write("slot,source,sourceTime,deadline,sample,phase,trueYaw,actualYaw,width,height,pairNs,drawNs,withheld,sourceYaw\n");
+            for (int slot = 0; slot < count; slot++) {
+                long deadline = START + Math.round(slot * 1e9 / refresh);
+                if (deadline >= next) {
+                    Snapshot reuse = before;
+                    before = current;
+                    current = reuse;
+                    source(current, scene, next, before.view.time());
+                    path.pair(current.view, before.view, next, period, settings.mode);
+                    stationary = !current.moving(before, 1);
+                    pair.begin();
+                    if (stationary) warp.scan(current, before);
+                    else warp.prepare(current, before);
+                    pair.end();
+                    int realRate = rate == 0 ? new int[]{45, 72, 90, 53, 67}[(int)(serial % 5)] : rate;
+                    next = rate == 0 ? next + Math.round(1e9 / realRate) : START + Math.round((1 + Math.round((next - START) * 1e-9 * rate)) * 1e9 / rate);
+                    if (scene.equals("interrupted") && slot == 30) next += 83_333_333;
+                }
+                var sample = path.evaluate(current.view, before.view, deadline, 100, null, false);
+                var turn = sample.applied();
+                float phase = sample.phase();
+                if (variant.equals("clamp")) turn = current.view.turn(Math.max(-15.94f, Math.min(15.94f,
+                        View.delta(before.view.yaw(), current.view.yaw()))), 0, phase);
+                if (variant.equals("hold")) { turn = new View.Turn(0, 0); phase = 0; }
+                draw.begin();
+                warp.draw(current, before, phase, phase != 0 || turn.yaw() != 0, turn);
+                draw.end();
+                if (timing) glFlush();
+                else {
+                    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                    save(frames, pixels);
+                    save(frames, latest);
+                    paint(scene, sample.time(), sample.time(), false);
+                    save(frames, overlay);
+                }
+                int error = glGetError();
+                if (error != 0) throw new IllegalStateException(label + " GL error " + error);
+                log.write(String.format("%d,%d,%d,%d,%d,%.6f,%.6f,%.6f,%d,%d,%d,%d,%d,%.6f%n", slot, current.id,
+                        current.view.time(), deadline, sample.time(), sample.phase(), yaw(scene, sample.time()),
+                        current.view.yaw() + turn.yaw(), width, height, pair.sample(), draw.sample(),
+                        Math.abs(sample.time() - current.view.time()) > 1 && Math.abs(sample.time() - before.view.time()) > 1 ? 1 : 0,
+                        current.view.yaw()));
+            }
+        } finally {
+            current.close();
+            before.close();
+        }
+    }
+
+    private static void save(FileChannel stream, ByteBuffer data) throws IOException {
+        data.rewind();
+        while (data.hasRemaining()) stream.write(data);
+        data.rewind();
+    }
+}

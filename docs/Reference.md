@@ -1,0 +1,27 @@
+# Grading the display-time warp
+
+Run from AuramFlow with JDK 17, a desktop GL context, the pack dependencies used by the build, Python 3, NumPy and Pillow. This test uses a hidden GLFW window, never a Minecraft instance. It lives in the test source set. It does not put readbacks, reference scenes or benchmark switches in the mod jar.
+
+```sh
+results=$(mktemp -d)
+./gradlew reference --args="$results/smoke direct AUTO quick 320"
+python3 tools/reference.py "$results/smoke"
+for variant in direct off light clamp hold; do
+  ./gradlew reference --args="$results/$variant $variant AUTO full 320"
+done
+python3 tools/reference.py "$results"/{direct,off,light,clamp,hold}
+./gradlew reference --args="$results/cost direct AUTO timing 1280"
+python3 tools/reference.py "$results/cost"
+```
+
+Use a separate directory per run. `quick` runs four scenes. `full` adds a mixed scene at three refresh rates, a reversal, a source interruption and a portal fixture. Allow about 600 MiB per full 320-wide run. `timing` skips readbacks and truth, uses the same GL shaders and reports available asynchronous GPU samples, not panel cadence. Repeat at a common width and compare medians; the first pair can include shader initialization. Specify a final spacing argument, for example `... timing 1280 4`, for the search density experiment. Use `PREDICT`, `AUTO`, `INTERPOLATE` respectively for zero, up to one refresh, or up to one source gap (50 ms maximum) of intentional delay. Compare variants at the same mode. The signed deadline minus sample is in `bufferMs`; the simulated submit lag is zero. These measurements exclude real rendering, the desktop compositor and input latency.
+
+The CPU fixture evaluates a fixed perspective, camera and analytic materials at explicit nanosecond times. There is no random state, TAA, simulation tick, exposure adaptation, shader clock or mouse input. Only the two latest real snapshots reach `Trajectory`, `Warp`, surface matching, hand reconstruction and composition. At 60→360, source times fall on every sixth reference tick. The harness renders the separate answer at the *requested* time after synthesis. A second image is the latest real frame. The answer's material labels live in its alpha channel, never in the solver. This grades the estimator and shader under known inputs, not the presenter, query readiness, actual game materials or gameplay. Use the isolated game runs alongside it. `off` disables object and hand estimation, `light` selects the low-cost shader path, `hold` deliberately freezes each source, `clamp` reproduces the old 15.94° pre-phase restriction, not the entire historical release. To compare the old search, run this same fixture at its introduction commit.
+
+## Denominators and exclusions
+
+- Every output gets a CSV row. Score spatial errors on all intended times more than 1 ns from both real inputs. RGB MAE is normalized to 0–1. `boundary` measures class edges, `exposed` the newly visible ordinary background previously covered by another class, `portal` the union of source and reference portal, and `hud` an opaque crosshair. Each `Loss` is one minus silhouette IoU; `Trail` counts predicted-only pixels divided by union. Empty regions have no measurement. Each metric includes its count, median, p95, p99 and maximum in `scores.json`. The PNG is the worst combined MAE and silhouette-loss slot, ordered latest real / synthesized / truth.
+- Score consecutive displayed intervals including source changes. Match the analytic blue edge at row 82% from bottom within ±46° and 0.36 focal lengths. Exclude expected travel below 0.75 px. `eligible` counts remaining pairs of positions. `uncovered` counts those outside the source frustum (66° horizontal, 1% vertical guard, perspective adjusted) at either end; their measurable errors are separate. `missed` counts remaining untrackable pairs. The denominator for `step` is eligible minus uncovered minus missed. `handoff` is the subset crossing source IDs. Error is absolute actual-minus-expected travel divided by absolute projected travel. A repeat moves ≤0.2 px; a reversal moves >0.2 px opposite truth. Do not infer low-speed accuracy from an empty denominator. Inspect `pose`, the angular error in degrees, separately from image error.
+- The full fixture cycles 45, 72, 90, 53 and 67 real FPS. `interrupted` omits 83.33 ms of arrivals. `reverse` changes angular direction without warning. Motion after an unobserved reversal or outside a source's field of view is uncertain. Keep the errors rather than scoring against the predicted pose.
+
+For an isolated in-game input control, use FlowReplay at 20 real FPS, 120 target, `fov 110`, `freeze true`, `dump anyhold`, `aim false`, `flick 80 spancontrol`, `aim true`, `flick -80 spanreverse`, `flick 80 spanlate`, `flick -80 none`, `freeze false` during a 10-second recording. The first run suppresses only the mod's mouse notification. Minecraft processes both inputs normally. Run `python3 tools/aim.py <disposable-root>` to compare processed input against the first feasible late sample, new source and back-buffer differences. The forced render pause is 85 ms. Image readbacks perturb timing; use the `none` case for a timing-only proxy. For a spin use `pan 20 1000 -8`, `dump spanfast` and `python3 tools/turns.py <disposable-root>/minecraft spanfast` with the effective FOV and pitch. Multiple walls or a portal in the crop can confuse the single-edge tracker. Review all images.
