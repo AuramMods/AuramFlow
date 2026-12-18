@@ -17,6 +17,7 @@ final class Presenter implements Runnable {
     private final AtomicReference<Snapshot> pending = new AtomicReference<>();
     private final Thread thread = new Thread(this, "AuramFlow presenter");
     private final Output output;
+    final Screenshots screenshots = new Screenshots();
     private final Cadence clock = new Cadence();
     private final LoadControl load = new LoadControl();
     private LoadControl.Tier tier = LoadControl.Tier.FULL;
@@ -94,6 +95,7 @@ final class Presenter implements Runnable {
             failed = true;
             AuramFlow.LOG.error("AuramFlow: presenter failed, returning to real frames", failure);
         } finally {
+            screenshots.stop();
             try {
                 if (glfwGetCurrentContext() == output.window) {
                     output.release();
@@ -221,7 +223,7 @@ final class Presenter implements Runnable {
                     current.captureCpu, current.copyCost, pairGpu, drawGpu, blitGpu, waitNanos + swap - finished,
                     deferred, discarded, clock.misses(), clock.lead(), load.reason(now)));
         }
-        output.swap(kind, current.id, current.submitted, phase);
+        output.swap(kind, current.id, current.submitted, phase, screenshots.take(), current.width, current.height);
         lastPrediction = phase;
         long returned = System.nanoTime();
         waitNanos = 0;

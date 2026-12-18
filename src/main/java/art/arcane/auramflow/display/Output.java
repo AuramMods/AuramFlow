@@ -68,6 +68,10 @@ final class Output {
     }
 
     void swap(FrameMeter.Kind kind, long id, long submitted, float fraction) {
+        swap(kind, id, submitted, fraction, null, 0, 0);
+    }
+
+    void swap(FrameMeter.Kind kind, long id, long submitted, float fraction, Screenshots.Request request, int width, int height) {
         int requested = interval;
         if (appliedInterval != requested) {
             glfwSwapInterval(requested);
@@ -78,10 +82,20 @@ final class Output {
             FrameMeter.INSTANCE.failure();
             throw new IllegalStateException("Display GL error during " + kind + ": " + error);
         }
-        present(window, kind, id, submitted, renderStart, fraction);
+        int[] pixels = null;
+        boolean presented = false;
+        try {
+            if (request != null) {
+                try { pixels = Screenshots.read(request, width, height); }
+                catch (RuntimeException failure) { AuramFlow.LOG.warn("AuramFlow: screenshot read failed", failure); }
+            }
+            presented = present(window, kind, id, submitted, renderStart, fraction);
+        } finally {
+            if (request != null) request.result().complete(presented ? pixels : null);
+        }
     }
 
-    static void present(long window, FrameMeter.Kind kind, long id, long submitted, long renderStart, float fraction) {
+    static boolean present(long window, FrameMeter.Kind kind, long id, long submitted, long renderStart, float fraction) {
         int priorError = glfwGetError(null);
         if (priorError != 0) AuramFlow.LOG.warn("AuramFlow: pre-existing GLFW error before swap: {}", priorError);
         glfwSwapBuffers(window);
@@ -89,9 +103,10 @@ final class Output {
         if (failure != 0) {
             FrameMeter.INSTANCE.failure();
             AuramFlow.LOG.error("AuramFlow: swap error {}", failure);
-            return;
+            return false;
         }
         FrameMeter.INSTANCE.presented(System.nanoTime(), kind, id, submitted, renderStart, fraction);
+        return true;
     }
 
     void close() {

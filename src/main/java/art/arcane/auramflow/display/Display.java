@@ -4,6 +4,7 @@ import art.arcane.auramflow.AuramFlow;
 import art.arcane.auramflow.FrameMeter;
 import art.arcane.auramflow.Settings;
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.world.item.Item;
@@ -182,6 +183,12 @@ public final class Display {
     }
 
     public static boolean available() { return active != null; }
+
+    public static NativeImage screenshot(RenderTarget target) {
+        if (active == null || active.presenter == null || active.presenter.failed
+                || target != Minecraft.getInstance().getMainRenderTarget()) return null;
+        return active.presenter.screenshots.grab(target.viewWidth, target.viewHeight);
+    }
 
     public static void map(GuiGraphics graphics, int left, int top, int size, float angle) {
         if (active == null || active.writing == null) return;

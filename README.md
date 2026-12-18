@@ -14,7 +14,7 @@ Flow adjusts matching density to resolution and backs off expensive searches and
 
 **Recovery:** If you can’t reach settings, add `-Dauramflow.disable=true` to this instance’s Java arguments in Prism and restart. This bypasses the shared context and shader export from launch. The in-game switch stops generation but keeps the shared rendering setup. Remove the argument and restart to enable it again.
 
-**Report a problem:** Run `/auramflow record` in chat, then reproduce the problem for 10 seconds. Repeat with generation off. Send the `minecraft/logs/auramflow-*.json` files, monitor refresh, shader settings and a clip if possible. The client command records timing and device information, not images or chat. F2 captures Minecraft’s render before Flow presents it.
+**Report a problem:** Run `/auramflow record` in chat, then reproduce the problem for 10 seconds. Repeat with generation off. Send the `minecraft/logs/auramflow-*.json` files, monitor refresh, shader settings and a clip if possible. The client command records timing and device information, not images or chat. F2 captures the next frame Flow submits to the window, including the HUD. It can be a real or generated frame. If Flow is off or the presenter is unavailable, Minecraft takes its usual screenshot.
 
 ## Build
 
@@ -30,7 +30,7 @@ The release artifact is the reobfuscated `build/libs/AuramFlow-<version>.jar`. I
 
 Frame generation starts enabled. The target is a ceiling on assisted presentation, not on faster native rendering. A four-slot GPU ring feeds the original window on a separate thread. Only Minecraft renders new world states. Its normal final blit still runs on the small producer surface: skipping its render-state cleanup can leave stale depth in subsequent real frames. Disabling generation stops the worker; `-Dauramflow.disable=true` bypasses the shared context from startup.
 
-The render thread captures world color before the HUD, then the final composite. The presenter polls producer fences without blocking. It keeps a ready pair, checks the next offer and replaces stale pending work. Return fences protect texture reuse. The presenter uses captured FTB terrain, menu fade or Adapt book data without rerunning input or GUI callbacks. Unrecognized HUD pixels keep their latest composite color. Gameplay, screenshots and TAA history never consume a generated frame.
+The render thread captures world color before the HUD, then the final composite. The presenter polls producer fences without blocking. It keeps a ready pair, checks the next offer and replaces stale pending work. Return fences protect texture reuse. The presenter uses captured FTB terrain, menu fade or Adapt book data without rerunning input or GUI callbacks. Unrecognized HUD pixels keep their latest composite color. Gameplay and TAA history never consume a generated frame.
 
 The presenter follows a monotonic display clock. Positive trace phases advance beyond the latest real ID. Negative phases interpolate toward that ID from its predecessor, accounting for motion already predicted. No generated frame becomes a source. After 200 ms without a fresh source the presenter waits rather than extrapolating through a stall. Cuts, resizes and shader changes break continuity. Faster real frames can arrive early without stopping the presentation thread.
 

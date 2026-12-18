@@ -182,6 +182,11 @@ public final class Replay {
             } else if (command.startsWith("resize ")) {
                 String[] arguments = command.split(" ");
                 org.lwjgl.glfw.GLFW.glfwSetWindowSize(game.getWindow().getWindow(), Integer.parseInt(arguments[1]), Integer.parseInt(arguments[2]));
+            } else if (command.startsWith("screenshot ")) {
+                String name = command.substring(11);
+                Recorder.arm("any" + name, game.getWindow().getWidth(), game.getWindow().getHeight());
+                net.minecraft.client.Screenshot.grab(game.gameDirectory, name + ".png", game.getMainRenderTarget(),
+                        message -> System.out.println("FLOW_SCREENSHOT " + message.getString()));
             } else if (command.startsWith("dump ")) {
                 Recorder.arm(command.substring(5), game.getWindow().getWidth(), game.getWindow().getHeight());
             } else if (command.equals("quit")) {
