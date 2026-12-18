@@ -1,0 +1,101 @@
+focus
+vsync true
+fov 85
+sweep 20 0 0
+wait 19
+open
+preset=BALANCED
+target=120
+native_only=false
+apply
+close
+swing spanidle 102
+wait 2
+swing spanstrike 116
+wait 1
+swing spantail 190
+sweep 20 0.65 -14
+swing spanpan 111
+sweep 20 0.6 -14
+dump spanportal
+dump spanmap
+sweep 20 0 0 0.08
+wait 3
+dump spanstrafe
+sweep 20 0 0
+open
+debug=MATERIAL
+apply
+close
+wait 1
+dump anyclass
+swing anymask
+wait 1
+open
+debug=MOTION
+apply
+close
+sweep 20 0.6 -14
+dump anyvelocity
+sweep 20 0 0
+open
+debug=NORMAL
+preset=PERFORMANCE
+apply
+close
+wait 3
+swing spancheap 103
+sweep 20 0.65 -14
+swing spancheapturn 101
+sweep 20 0 0
+wait 2
+open
+hands=false
+portals=false
+apply
+close
+swing spanheld 115
+wait 1
+swing spanheld2 160
+sweep 20 0.6 -14
+dump spanportalheld
+sweep 20 0 0
+open
+native_only=true
+apply
+close
+wait 3
+open
+native_only=false
+preset=QUALITY
+apply
+close
+sweep 20 0 0
+book
+wait 3
+swing spanlast 98
+wait 2
+freeze true
+wait 2
+dump anyhold
+wait 1
+flick 80
+wait 1
+freeze false
+fov 110
+sweep 20 50 -8
+wait 2
+dump spanfast
+sweep 45:90 0.25 -24
+wait 5
+fov 85
+sweep 50 0 0
+wait 1
+swing spanmid 89
+wait 1
+swing spanmid2 155
+sweep 50 0.32 -14
+wait 1
+dump spanportal50
+sweep 0 0 0
+blur

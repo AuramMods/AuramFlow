@@ -16,7 +16,7 @@ def main():
     parser.add_argument('--held', action='store_true', help='expect locked pixels between real sources')
     parser.add_argument('--crop', type=int, nargs=4, required=True, metavar=('LEFT', 'TOP', 'RIGHT', 'BOTTOM'))
     args = parser.parse_args()
-    paths, trace = capture(args.directory, args.label)
+    paths, trace = capture(args.directory, args.label, identities_only=True)
     images = []
     for path in paths:
         with Image.open(path) as image:

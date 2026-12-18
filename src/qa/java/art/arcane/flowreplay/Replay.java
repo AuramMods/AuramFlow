@@ -183,6 +183,8 @@ public final class Replay {
                 org.lwjgl.glfw.GLFW.glfwSetWindowSize(game.getWindow().getWindow(), Integer.parseInt(arguments[1]), Integer.parseInt(arguments[2]));
             } else if (command.startsWith("dump ")) {
                 Recorder.arm(command.substring(5), game.getWindow().getWidth(), game.getWindow().getHeight());
+            } else if (command.equals("quit")) {
+                game.stop();
             } else if (command.equals("focus")) {
                 game.setWindowActive(true);
             } else if (command.equals("blur")) {
@@ -228,6 +230,7 @@ public final class Replay {
             System.out.println("FLOW_OK " + command + " tier=" + meter.tier() + " gpu=" + meter.gpuNanos() + " state=" + meter.status()
                     + " id=" + meter.produced() + " screen=" + game.screen);
         } catch (Exception failure) {
+            System.err.println("FLOW_FAIL " + failure);
             failure.printStackTrace();
         }
     }

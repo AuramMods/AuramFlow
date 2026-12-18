@@ -1,0 +1,17 @@
+focus
+vsync true
+sweep 20 0 0
+open
+preset=BALANCED
+target=120
+native_only=false
+apply
+close
+wait 11
+swing spanequip 80
+wait 4
+dump spannear
+wait 3
+dump spancrossed
+wait 16
+sweep 0 0 0

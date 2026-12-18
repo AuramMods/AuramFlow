@@ -1,0 +1,77 @@
+focus
+vsync true
+fov 75
+sweep 20 0 0
+cow true
+wait 21
+open
+preset=BALANCED
+target=120
+native_only=false
+export=true
+apply
+close
+wait 2
+dump spancow
+dump spancow2
+dump spancow3
+swing spanblade 100
+pan 20 50 -20
+swing spanmixed 90
+pan 20 -50 20
+dump spanpan
+sweep 20 0 0
+open
+debug=MATERIAL
+apply
+close
+dump anymask
+open
+debug=OBJECTS
+apply
+close
+dump anyobjects
+open
+debug=NORMAL
+objects=false
+hands=false
+apply
+close
+dump spanoff
+swing spanlocked 100
+cow false
+tooltip true
+dump spantext
+tooltip false
+wait 2
+open
+preset=BALANCED
+apply
+close
+book
+wait 2
+dump anydry
+wait 28
+dump spanrain
+dump spanrain2
+pan 20 55 -18
+dump spanweatherpan
+sweep 20 0 0
+open
+debug=MATERIAL
+apply
+close
+dump anywet
+open
+debug=OBJECTS
+apply
+close
+dump anywetflow
+open
+debug=NORMAL
+objects=false
+apply
+close
+dump spanrainoff
+sweep 0 0 0
+blur

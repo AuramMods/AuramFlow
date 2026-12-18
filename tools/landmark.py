@@ -34,14 +34,14 @@ def edge(path):
         return leading, statistics.median(centers) if centers else None
 
 
-def capture(directory, label):
+def capture(directory, label, *, identities_only=False):
     with (directory / 'flow.csv').open() as source:
         trace = list(csv.reader(source))
     images = sorted(directory.glob(f'{label}-*-*.png'))
     keys = [tuple(path.stem.split('-')[-2:]) for path in images]
     records = [(row[2], row[1]) for row in trace]
     matches = [index for index in range(len(records)) if records[index:index + len(keys)] == keys]
-    if len(images) < 3 or len(matches) != 1:
+    if len(images) < 3 or not matches or len(matches) != 1 and not identities_only:
         raise ValueError('Expected a unique contiguous run of swaps')
     return images, trace[matches[0]:matches[0] + len(images)]
 
