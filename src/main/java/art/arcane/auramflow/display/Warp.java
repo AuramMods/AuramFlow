@@ -112,8 +112,9 @@ final class Warp implements AutoCloseable {
 
     private void layer(Snapshot source, Snapshot before, float fraction, View.Turn turn) {
         Layer layer = source.layer;
-        boolean rotate = turn.yaw() != 0 && layer.pose != null && layer.pose.type() == Layer.Type.MAP;
-        boolean moving = rotate || source.animating(before) && fraction != 0;
+        var current = layer.pose;
+        boolean map = current != null && current.type() == Layer.Type.MAP;
+        boolean moving = map ? turn.yaw() != 0 || fraction != 0 : fraction != 0 && source.animating(before);
         glActiveTexture(GL_TEXTURE6);
         glBindTexture(GL_TEXTURE_2D, moving ? layer.under : source.world);
         glActiveTexture(GL_TEXTURE7);
@@ -122,20 +123,28 @@ final class Warp implements AutoCloseable {
             glUniform4f(region, 0, 0, 0, 0);
             return;
         }
-        var current = layer.pose;
-        var prior = rotate ? current : before.layer.pose;
+        glUniform4f(region, layer.left, layer.bottom, current.type().ordinal(), current.clip());
+        if (map) {
+            float angle = -turn.yaw();
+            if (angle == 0 && source.animating(before)) {
+                float delta = View.delta(before.layer.pose.rotation(), current.rotation()) * fraction;
+                angle = Math.max(-8, Math.min(8, delta));
+            }
+            double radians = Math.toRadians(angle);
+            glUniform4f(pose, current.left(), current.top(), current.scale(), 1);
+            glUniform4f(animation, 0, 0, (float)Math.cos(radians), (float)Math.sin(radians));
+            return;
+        }
+        var prior = before.layer.pose;
         float amount = fraction;
-        float angle = rotate ? -turn.yaw() : View.delta(prior.rotation(), current.rotation()) * fraction;
-        float radians = (float)Math.toRadians(rotate ? angle : Math.max(-8, Math.min(8, angle)));
         float scale = Math.max(.001f, current.scale() + amount * (current.scale() - prior.scale()));
         float opacity = current.opacity() + (current.opacity() - prior.opacity()) * amount;
         if (current.type() == Layer.Type.MENU) opacity = (float)(current.opacity() * Math.pow(current.opacity() / prior.opacity(), amount));
-        glUniform4f(region, layer.left, layer.bottom, current.type().ordinal(), current.clip());
         float alpha = Math.max(0, Math.min(1, opacity));
         boolean book = current.type() == Layer.Type.BOOK;
         glUniform4f(pose, current.left(), current.top(), current.scale() / scale, book ? alpha : alpha / current.opacity());
         glUniform4f(animation, amount * (current.left() - prior.left()), amount * (current.top() - prior.top()),
-                book ? current.opacity() : (float)Math.cos(radians), (float)Math.sin(radians));
+                book ? current.opacity() : 1, 0);
     }
 
     void draw(Snapshot source, Snapshot before, float fraction, boolean worldMotion, View.Turn turn) {

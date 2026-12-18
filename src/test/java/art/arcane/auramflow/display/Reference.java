@@ -67,6 +67,7 @@ public final class Reference {
                 suite.checkTurnEdges();
                 suite.checkPairCoverage();
             }
+            suite.checkShoreAndMap();
             suite.run("spin", 20, 120, 48);
             suite.run("entity", 60, 360, 72);
             suite.run("weather", 60, 360, 72);
@@ -294,6 +295,120 @@ public final class Reference {
 
     private View viewAt(long time, float yaw) {
         return new View(time, 1, yaw, 0, yaw, 0, 0, 0, 0, projection);
+    }
+
+    private void checkShoreAndMap() {
+        var before = frame();
+        var current = frame();
+        int center = width / 2, top = height * 3 / 4, radius = height / 5;
+        try (var warp = new Warp()) {
+            before.id = 1;
+            current.id = 2;
+            before.view = viewAt(START, 0);
+            current.view = new View(START + 50_000_000L, 1, 0, 0, 0, 0, 1, 0, 0, projection);
+            for (var frame : new Snapshot[]{before, current}) {
+                for (int row = 0; row < height; row++) {
+                    boolean water = Math.abs(row - height / 2) < height / 24;
+                    for (int column = 0; column < width; column++) {
+                        int index = (row * width + column) * 4;
+                        int stripe = (column - center + (frame == before ? 16 : 0)) & 16;
+                        image.putInt(index, stripe == 0 ? 0xe00000ff : 0x100000ff);
+                        motion.put(index, 16f / width).put(index + 1, 0).put(index + 2, 4).put(index + 3, water ? 6 : 1);
+                    }
+                }
+                overlay.put(0, image, 0, image.capacity());
+                upload(frame);
+            }
+            captureMap(current, center, top, radius);
+            int shoreError = 0, fadeError = 0;
+            for (boolean light : new boolean[]{false, true}) {
+                warp.light(light);
+                for (float yaw : new float[]{0, 9, -9}) {
+                    var turn = new View.Turn(yaw, 0);
+                    if (timing) {
+                        timeMap(warp, current, before, turn, light);
+                        continue;
+                    }
+                    warp.draw(current, before, -.5f, true, turn);
+                    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                    if (yaw == 0) {
+                        for (int column = center; column < center + 16; column++) {
+                            int pixel = (height / 2 * width + column) * 4;
+                            int expected = column < center + 8 ? 16 : 224;
+                            shoreError = Math.max(shoreError, Math.abs(unsigned(pixel) - expected));
+                            int land = (height / 4 * width + column) * 4;
+                            shoreError = Math.max(shoreError, Math.abs(unsigned(land) - expected));
+                        }
+                    }
+                    int hud = (top * width + center) * 4;
+                    if (unsigned(hud + 2) != 255 || unsigned(hud + 5) != 255) throw new AssertionError("Lost map or later HUD");
+                    int markerX = (int)(center + .6 * radius * Math.cos(Math.toRadians(yaw)));
+                    int markerY = (int)(top + .6 * radius * Math.sin(Math.toRadians(yaw)));
+                    if (unsigned((markerY * width + markerX) * 4 + 2) < 200) throw new AssertionError("Map didn't follow yaw");
+                    int error = 0, partial = 0;
+                    for (int row = top - radius - 2; row < top + radius + 2; row++) {
+                        for (int column = center - radius - 2; column < center + radius + 2; column++) {
+                            int index = (row * width + column) * 4;
+                            if (index == hud) continue;
+                            int alpha = unsigned(index + 1);
+                            if (alpha > 8 && alpha < 247) partial++;
+                            int world = unsigned(((height - 1 - row) * width + column) * 4);
+                            error = Math.max(error, Math.abs(unsigned(index) - Math.round(world * (1 - alpha / 255f))));
+                        }
+                    }
+                    if (partial < radius) throw new AssertionError("Missing minimap fade");
+                    System.out.printf("Map light=%s yaw=%.0f partial=%d maxError=%d/255%n", light, yaw, partial, error);
+                    fadeError = Math.max(fadeError, error);
+                }
+            }
+            if (!timing) System.out.printf("Shore maxError=%d/255%n", shoreError);
+            if (shoreError > 2 || fadeError > 20) throw new AssertionError("Shore error=" + shoreError + ", minimap error=" + fadeError);
+        } finally {
+            before.close();
+            current.close();
+        }
+    }
+
+    private void captureMap(Snapshot current, int center, int top, int radius) {
+        int framebuffer = glGenFramebuffers(), array = glGenVertexArrays();
+        int program = Warp.link("feather-test.frag");
+        try {
+            glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, current.composite, 0);
+            glViewport(0, 0, width, height);
+            current.map.begin(new Layer.Pose(Layer.Type.MAP, center, top, radius, 1, 0, 0), width, height);
+            glEnable(GL_BLEND);
+            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ZERO);
+            glUniform3f(glGetUniformLocation(program, "bounds"), center, top, radius);
+            glBindVertexArray(array);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            current.map.finish(Layer.Type.MAP, framebuffer);
+            glBindTexture(GL_TEXTURE_2D, current.composite);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, center, top, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, overlay.putInt(0, 0x0000ffff));
+        } finally {
+            glDisable(GL_BLEND);
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glDeleteFramebuffers(framebuffer);
+            glDeleteVertexArrays(array);
+            glDeleteProgram(program);
+        }
+    }
+
+    private void timeMap(Warp warp, Snapshot current, Snapshot before, View.Turn turn, boolean light) {
+        long[] samples = new long[100];
+        int count = 0;
+        try (var timer = new GpuTimer()) {
+            for (int pass = 0; pass < samples.length; pass++) {
+                timer.begin();
+                warp.draw(current, before, -.5f, true, turn);
+                timer.end();
+                glFlush();
+                long elapsed = timer.sample();
+                if (elapsed > 0 && pass >= 10) samples[count++] = elapsed;
+            }
+        }
+        java.util.Arrays.sort(samples, 0, count);
+        System.out.printf("Map light=%s yaw=%.0f samples=%d medianNs=%d%n", light, turn.yaw(), count, samples[count / 2]);
     }
 
     private void checkAdjacent(int index, int neighbor, int limit) {

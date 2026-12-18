@@ -53,9 +53,28 @@ vec2 mirrorEdge(vec2 point) {
 vec2 displacement(vec4 field, vec2 point, vec2 rotation, vec2 size) {
     if (policy.x != 2 || timing.x == 0.0 || field.w == 0.0 || field.w == 2.0 || field.w == 8.0 || field.w >= 10.0) return rotation;
     vec2 shift = (point + field.xy - priorPoint(point)) * timing.x;
-    if (field.w == 6.0) shift *= 1.0 - protection.z;
     if (field.w == 7.0) shift *= 1.0 - protection.w;
     return rotation + shift * min(1.0, timing.y / max(0.0001, length(shift * size)));
+}
+
+vec3 composeMap(vec2 pixel, vec2 extent, vec3 result, vec3 original, vec3 finalPixel) {
+    ivec2 local = ivec2(pixel - region.xy);
+    vec4 ink = texelFetch(over, local, 0);
+    if (peak(abs(ink.rgb - finalPixel)) > .006) return finalPixel;
+    vec4 backdrop = texelFetch(under, local, 0);
+    vec3 baseColor = peak(abs(backdrop.rgb - original)) > .002 ? backdrop.rgb : result;
+    if (animation.w != 0.0) {
+        mat2 turn = mat2(animation.z,animation.w,-animation.w,animation.z);
+        vec2 offset = pixel - pose.xy;
+        vec2 texel = pose.xy + turn * offset - region.xy;
+        if (abs(length(offset) - pose.z) < 1.5) texel = floor(texel) + .5;
+        vec2 source = texel / extent;
+        if (!inside(source)) return baseColor;
+        ink = texture(over,source);
+        backdrop = texture(under,source);
+    }
+    if (all(lessThan(abs(ink - backdrop), vec4(.002)))) return baseColor;
+    return clamp(ink.rgb + (baseColor - backdrop.rgb) * (1.0 - ink.a), 0.0, 1.0);
 }
 
 vec3 compose(vec2 size, vec3 result, vec3 original, vec3 finalPixel) {
@@ -66,28 +85,19 @@ vec3 compose(vec2 size, vec3 result, vec3 original, vec3 finalPixel) {
     vec2 extent = vec2(textureSize(under,0));
     vec2 local = (pixel - region.xy) / extent;
     if (!inside(local) || size.y - pixel.y < region.w) return latest;
+    if (region.z == 1.0) return composeMap(pixel,extent,result,original,finalPixel);
     vec3 background = texture(under,local).rgb;
     vec4 ink = texture(over,local);
     vec3 after = region.z == 3.0 ? background * (1.0 - ink.a * animation.z) + ink.rgb * animation.z : ink.rgb;
     if (peak(abs(clamp(after,0.0,1.0) - finalPixel)) > .006) return finalPixel;
     if (region.z == 2.0) return mix(background, after, pose.w);
-    vec2 source;
-    if (region.z == 1.0) {
-        mat2 turn = mat2(animation.z,animation.w,-animation.w,animation.z);
-        source = (pose.xy + turn * (pixel - pose.xy) - region.xy) / extent;
-    } else {
-        vec2 topDown = vec2(pixel.x, size.y-pixel.y);
-        vec2 book = pose.xy + (topDown - pose.xy - animation.xy) * pose.z;
-        source = vec2(book.x, size.y - book.y) / extent;
-    }
     vec3 baseColor = peak(abs(background-original)) > .002 ? background : result;
+    vec2 topDown = vec2(pixel.x, size.y-pixel.y);
+    vec2 book = pose.xy + (topDown - pose.xy - animation.xy) * pose.z;
+    vec2 source = vec2(book.x, size.y - book.y) / extent;
     if (!inside(source) || size.y - source.y * extent.y < region.w) return baseColor;
     vec4 foreground = texture(over,source);
-    if (region.z == 3.0) return baseColor * (1.0 - foreground.a * pose.w) + foreground.rgb * pose.w;
-    vec3 content = foreground.rgb;
-    vec3 previous = texture(under,source).rgb;
-    if (peak(abs(content-previous)) < .002) return baseColor;
-    return clamp(mix(background, content, pose.w), 0.0, 1.0);
+    return baseColor * (1.0 - foreground.a * pose.w) + foreground.rgb * pose.w;
 }
 
 vec3 composeHand(vec2 size, vec3 hand, vec3 original, vec3 finalPixel) {
