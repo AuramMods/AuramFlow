@@ -1,0 +1,21 @@
+window focus
+vsync true
+cap 60
+pan 0 35 -30
+wait 2
+window leave
+window blur
+wait 4
+pan 0 16 -25
+dump spanbackground
+wait 3
+window minimize
+wait 2
+window restore
+wait 3
+window enter
+wait 2
+window focus
+wait 3
+window leave
+sweep 0 0 0

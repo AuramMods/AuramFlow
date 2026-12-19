@@ -38,6 +38,7 @@ public final class Display {
     private boolean failed;
     private String reason;
     private static long renderStart;
+    private static boolean skipped;
 
     private Display(long producer, Output output) {
         this.producer = producer;
@@ -176,6 +177,7 @@ public final class Display {
 
     public static void begin() {
         renderStart = System.nanoTime();
+        skipped = false;
         if (active == null) return;
         active.reason = "No world";
         active.view = null;
@@ -352,10 +354,21 @@ public final class Display {
         active.height = height;
     }
 
+    public static void skipRender() {
+        skipped = true;
+    }
+
     public static void swap(long window) {
+        boolean repeat = skipped;
+        skipped = false;
         if (active == null || window != active.output.window) {
-            FrameMeter.INSTANCE.produce();
-            Output.present(window, FrameMeter.Kind.REAL, FrameMeter.INSTANCE.produced(), System.nanoTime(), renderStart, 0);
+            if (!repeat) FrameMeter.INSTANCE.produce();
+            Output.present(window, repeat ? FrameMeter.Kind.REPEAT : FrameMeter.Kind.REAL,
+                    FrameMeter.INSTANCE.produced(), System.nanoTime(), renderStart, 0);
+        } else if (repeat) {
+            active.source = null;
+            active.stop();
+            FrameMeter.INSTANCE.state("Render skipped", 0, active.refresh);
         } else if (active.source != null) {
             active.submit(active.source);
             active.source = null;

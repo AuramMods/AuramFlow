@@ -12,6 +12,7 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.util.ObfuscationReflectionHelper;
 import org.embeddedt.embeddium.api.OptionGUIConstructionEvent;
 import org.embeddedt.embeddium.gui.EmbeddiumVideoOptionsScreen;
+import org.lwjgl.glfw.GLFW;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -125,6 +126,27 @@ public final class Replay {
         }
     }
 
+    private static void windowEvent(long window, String event) {
+        switch (event) {
+            case "focus", "blur" -> {
+                var callback = GLFW.glfwSetWindowFocusCallback(window, null);
+                GLFW.glfwSetWindowFocusCallback(window, callback);
+                callback.invoke(window, event.equals("focus"));
+            }
+            case "leave", "enter" -> {
+                var callback = GLFW.glfwSetCursorEnterCallback(window, null);
+                GLFW.glfwSetCursorEnterCallback(window, callback);
+                callback.invoke(window, event.equals("enter"));
+            }
+            case "minimize", "restore" -> {
+                var callback = GLFW.glfwSetWindowIconifyCallback(window, null);
+                GLFW.glfwSetWindowIconifyCallback(window, callback);
+                callback.invoke(window, event.equals("minimize"));
+            }
+            default -> throw new IllegalArgumentException(event);
+        }
+    }
+
     private void tick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END || System.nanoTime() < next) return;
         next = System.nanoTime() + 100_000_000L;
@@ -204,6 +226,11 @@ public final class Replay {
                 Recorder.arm(command.substring(5), game.getWindow().getWidth(), game.getWindow().getHeight());
             } else if (command.equals("quit")) {
                 game.stop();
+            } else if (command.startsWith("window ")) {
+                long now = System.nanoTime();
+                System.out.println("FLOW_WINDOW " + command.substring(7) + " now=" + now + " previous="
+                        + art.arcane.auramflow.FrameMeter.INSTANCE.rates(now).label());
+                windowEvent(game.getWindow().getWindow(), command.substring(7));
             } else if (command.equals("focus")) {
                 game.setWindowActive(true);
             } else if (command.equals("blur")) {
