@@ -1,0 +1,33 @@
+focus
+vsync false
+cap 60
+fov 85
+pan 0 45 -30
+wait 3
+open
+target=30
+export=true
+apply
+close
+pan 0 45 -30
+wait 8
+screenshot above
+cap 30
+open
+export=true
+apply
+close
+pan 0 45 -30
+wait 8
+screenshot equal
+cap 60
+open
+target=120
+export=true
+apply
+close
+pan 0 45 -30
+wait 8
+screenshot below
+sweep 0 0 0
+blur

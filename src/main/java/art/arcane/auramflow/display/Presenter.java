@@ -212,8 +212,8 @@ final class Presenter implements Runnable {
             FrameMeter.INSTANCE.late();
             return;
         }
+        FrameMeter.INSTANCE.finish(post ? current.post.revision() : null, post ? output.finish.exposure() : 0);
         if (FrameMeter.INSTANCE.recording()) {
-            FrameMeter.INSTANCE.finish(post ? current.post.revision() : null, post ? output.finish.exposure() : 0);
             var view = current.view;
             FrameMeter.INSTANCE.motion(new FrameMeter.Motion(view.time(), motion.time(), view.yaw(), view.pitch(),
                     turn.yaw(), turn.pitch(), turn.yaw(), turn.pitch(),

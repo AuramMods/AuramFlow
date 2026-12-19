@@ -373,6 +373,38 @@ class CadenceTest {
         assertTrue(path.takeNext(current, next, next.submitted, 8_000_000));
     }
 
+    @ParameterizedTest @ValueSource(ints = {120, 240, 360})
+    void aDroppedSourceDoesNotLockPresentationToEveryOtherRender(int refresh) {
+        long period = Math.round(1e9 / refresh);
+        long gap = 21_000_000;
+        var path = new Trajectory(50);
+        var settings = new Settings();
+        var frames = new Snapshot[24];
+        for (int index = 0; index < frames.length; index++) {
+            var frame = frames[index] = new Snapshot();
+            frame.settings = settings;
+            frame.id = index;
+            frame.view = view(1_000_000_000L + index * gap, index * 2);
+            frame.submitted = frame.view.time() + 5_000_000;
+        }
+        var previous = frames[0];
+        var current = frames[2];
+        long last = previous.view.time();
+        for (long deadline = current.submitted; deadline < frames[frames.length - 1].submitted; deadline += period) {
+            var ready = frames[(int)((deadline - frames[0].submitted) / gap)];
+            if (ready != current && path.takeNext(current, ready, deadline, period)) {
+                previous = current;
+                current = ready;
+                assertEquals(previous.id + 1, current.id);
+            }
+            var pose = path.evaluate(current.view, previous.view, deadline, current.submitted, period, false);
+            assertTrue(pose.time() >= last && pose.time() <= current.view.time());
+            assertTrue(pose.time() - last <= period * 1.5 + 1);
+            last = pose.time();
+        }
+        assertTrue(current.id >= frames.length - 3);
+    }
+
     @Test void lateSourceHoldsTheEndpointWithoutTurningPastIt() {
         var path = new Trajectory(50);
         var prior = view(1_000_000_000, 0);

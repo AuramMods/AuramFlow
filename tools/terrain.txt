@@ -1,0 +1,42 @@
+server gamemode spectator @p
+server gamerule doDaylightCycle false
+server time set 6000
+server execute in minecraft:overworld run tp @p 3.5 201 -22.5 0 2
+server fill -14 194 -21 20 194 4 minecraft:stone
+server fill -14 195 -21 20 195 4 minecraft:water
+server fill 3 195 -17 3 206 -17 minecraft:oak_log
+server fill 1 205 -19 5 207 -15 minecraft:oak_leaves[persistent=true]
+server fill 2 208 -18 4 208 -16 minecraft:oak_leaves[persistent=true]
+server fill -3 195 -13 -3 202 -13 minecraft:stone
+server fill -4 203 -13 -2 203 -13 minecraft:oak_fence
+server fill 5 195 -8 11 201 -1 minecraft:stone
+server fill 6 202 -7 10 204 -2 minecraft:stone
+server fill 7 205 -6 9 207 -3 minecraft:stone
+server fill 8 208 -5 8 209 -4 minecraft:snow_block
+server fill 8 195 -19 8 202 -19 minecraft:iron_bars
+server weather clear
+snapshot pack=AuramBliss dimension=minecraft:overworld iris=true
+wait 36
+server weather rain
+wait 30
+snapshot pack=AuramBliss dimension=minecraft:overworld iris=true
+server weather clear
+server fill -20 231 3 24 245 22 minecraft:stone
+server fill -18 246 4 -3 256 20 minecraft:andesite
+server fill -15 257 5 -6 263 18 minecraft:stone
+server fill -13 264 7 -8 267 17 minecraft:snow_block
+server fill -12 268 9 -10 270 13 minecraft:snow_block
+server fill -3 246 7 20 253 20 minecraft:andesite
+server fill 1 254 9 17 258 18 minecraft:stone
+server fill 4 259 10 13 264 17 minecraft:stone
+server fill 6 265 11 11 267 15 minecraft:snow_block
+server fill 7 268 12 9 269 14 minecraft:snow_block
+server fill -8 230 -19 15 250 -7 minecraft:stone
+server fill -3 251 -19 9 253 -10 minecraft:andesite
+server fill 0 254 -19 6 255 -13 minecraft:stone
+server fill 2 256 -19 4 258 -15 minecraft:deepslate
+server fill 3 259 -19 3 260 -16 minecraft:snow_block
+server tp @p 3.5 256 -22.5 0 7
+wait 27
+snapshot pack=AuramBliss dimension=minecraft:overworld iris=true
+capture end

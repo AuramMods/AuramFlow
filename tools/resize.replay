@@ -1,0 +1,35 @@
+focus
+vsync true
+pan 20 30 -45
+wait 3
+resize 1179 693
+wait 2
+dump spanodd
+wait 2
+open
+enabled=false
+undo
+close
+wait 1
+open
+enabled=false
+apply
+close
+resize 1024 576
+wait 2
+dump spanoff
+wait 2
+open
+enabled=true
+apply
+close
+resize 1280 720
+wait 2
+dump spanback
+wait 2
+pause
+wait 2
+unpause
+wait 2
+sweep 0 0 0
+blur

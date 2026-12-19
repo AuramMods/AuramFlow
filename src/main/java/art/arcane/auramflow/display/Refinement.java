@@ -84,7 +84,7 @@ final class Refinement implements AutoCloseable {
                 output(medium, 8, match ? texture : source.world);
                 glUseProgram(scene);
                 glUniform4i(scenePolicy, source.surface != 0 ? 1 : 0, source.handGroups(before) != 0 ? 1 : 0,
-                        match ? 1 : 0, 0);
+                        match ? 1 : 0, source.post != null ? 1 : 0);
                 glBeginQuery(GL_SAMPLES_PASSED, matches);
                 glDrawArrays(GL_TRIANGLES, 0, 3);
                 glEndQuery(GL_SAMPLES_PASSED);

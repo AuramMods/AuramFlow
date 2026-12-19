@@ -1,0 +1,49 @@
+after snapshot pack=AuramBliss
+focus
+vsync true
+fov 85
+sweep 15 0 0
+open
+target=120
+apply
+close
+pan 15 2 -6 0.32
+wait 3
+dump spantree
+wait 2
+dump spantree2
+pan 15 -4 -15 -0.38
+wait 3
+dump spanpeak
+wait 2
+dump spanpeak2
+pan 20 5 -22 0.12
+wait 2
+dump spanwater
+wait 2
+dump spanwater2
+sweep 20 0 0
+after server weather rain
+wait 10
+dump spanrain
+wait 2
+dump spanrain2
+pan 20 18 -20 0.13
+wait 2
+dump spanweatherpan
+wait 2
+sweep 15 0 0
+after server tp @p 3.5 256 -22.5 0 7
+wait 4
+pan 15 0 0 0.7
+wait 2
+dump spanridge
+wait 2
+dump spanridge2
+wait 2
+dump spanridge3
+wait 2
+dump spanridge4
+wait 2
+sweep 0 0 0
+blur

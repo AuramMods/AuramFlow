@@ -1,0 +1,22 @@
+server gamemode spectator @p
+server gamerule doDaylightCycle false
+server time set 6000
+server execute in minecraft:overworld run tp @p 3.5 124 -22.5 0 12
+server fill -10 122 -16 16 122 -1 minecraft:stone
+server fill 3 123 -8 4 123 -8 minecraft:campfire
+server fill 3 123 -11 3 135 -11 minecraft:red_concrete
+server fill 0 123 -11 0 129 -11 minecraft:gold_block
+server fill 7 123 -11 7 128 -11 minecraft:blue_concrete
+server fill -8 123 -15 14 123 -15 minecraft:oak_fence
+server summon minecraft:cow 6.0 123 -13.0 {NoAI:1b,Silent:1b}
+server fill -5 123 -12 -3 125 -12 minecraft:cyan_stained_glass
+server setblock 9 123 -14 minecraft:soul_campfire
+server setblock -1 123 -13 minecraft:water
+server weather clear
+wait 11
+profile static
+capture fixed
+server tp @p 3.5 124 -22.5 0 12
+profile strafe 0.015,0,0.1
+capture moving
+snapshot pack=AuramBliss iris=true

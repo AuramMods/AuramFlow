@@ -37,3 +37,48 @@ Run `./gradlew reference --args="/tmp/new-grid grid resolve 641"` and `./gradlew
 Compile the shared-context programs on the window context **before** starting the presenter. An earlier native-scale run stalled in GLA during concurrent game terrain drawing and presenter `glLinkProgram`. The render-thread handoff avoids that lock inversion. On shader identity changes, stop the old worker before replacing its program. Cold real-only startup does not build the motion programs.
 
 All five 1279×719 clients then completed both modes with the correct negotiated scale. Ten real-only samples each differed from the native control by 0.008 steps (p99 zero) in `tools/finish.py <game/minecraft> --scale`. The 60% rerun returned 115.1/116.9 swaps/s forward/reverse, useful 92.4/94.2%, p99 19.64/17.66 ms. Swap returns are not scanout, and other workloads on this host vary between runs.
+
+## Pass ownership
+
+Numbers below are the **wrapper** programs. For example, `world0/composite12.fsh` includes `dimensions/composite11.fsh`. Numbers in the inputs and outputs are `colortex` indices, not texture units. Read and write sides of a flipped target are different images. Integrated Bliss still computes the native final world once per render. That image is the UI backdrop and the complete recovery image, **not** the input to the new finish.
+
+| Program and data | Mixed output | Generation unchecked | Standalone / hard recovery |
+| --- | --- | --- | --- |
+| World through composite 4: lighting, shadows, reflections, GI, volumetrics, sky, translucency and opaque/LoD depths → HDR scene 3, fog/sand guide 7 | Real only. Keep the guides aligned with the same render. | Same | Same |
+| 5: jittered 3 and portal ownership → neighborhood max 0, min 6 | Real only | Same | Same |
+| 6: 3, prior 5, bounds, jitter, depth, motion and material → reconstructed HDR 5, optional RGBA16F surface 2 | Real TAA/TAAU. Only real renders advance history. No TAA means unjittered scene copy with motion export. | Same | Same scene, no Flow export required |
+| 7 and 8: 5 → 3 → 6; 9 and 10: packed separable Gaussian levels 6 → 6; 11: levels 6 and 3 → bloom 3 | Real downsampling, filtering and combination | Same | Same |
+| 12: HDR 5 and mip chain, depth, exposure and focus in 4, weather, 3 and guide 7 → display RGB 7, updated precipitation motion in 2 when enabled | Real focus/bokeh, local rain with the same focus LOD, fog and bloom scatter with its own vignette, exposure, dimension and rod tint, streaks, tone curve/ACES, moon and dust corrections, sRGB transfer, storage dither, optional focus aid | Same | Same |
+| 13: 7 → graded 7; final: graded 7, depth, time, noise and gameplay state → native world | Preserve this output for recovery and UI. Copy **pre-13** 7 and matching 2 for Flow. | Keep as fallback until the window finish succeeds. | Authoritative output including native motion blur, grade, camera and grid |
+| Flow selection, visibility, motion and detail | Interpolate the clean pair where supported. Hand, object, particle, player-shadow and portal handling stay in the existing warp. No new shadow map. Unreliable areas use real pixels. | One clean real image, no pair work | No Flow finish. Older shader contracts may still support the original generation path. |
+| Pack `auramPresentV1` → output RGB | Grade, sharpen, dither, shutter, portal mask, damage, low health, lens water and grid on the selected world | Same functions and settings on each real frame | Already supplied by 13 and final |
+| GUI and F2 | Rebase native layers over finished world, then capture/swap | Minecraft draws UI over finished world; normal F2 and swap | Minecraft UI, F2 and swap |
+
+The scatter vignette belongs to the bloom term, not a second darkening of the entire screen. Storage dithers protect the HDR and 8-bit targets; the grade's own dither runs with the grade. The shutter accepts validated terrain, sky and distant-surface vectors, not guessed vectors for moving silhouettes. Object movement can interpolate without receiving camera blur. There is no separate final film-grain or chromatic-aberration pass to port. Keep the screen grid out of motion matching. A generated frame cannot feed exposure, a later warp, or the real renderer.
+
+## HDR, bloom and focus experiment
+
+`tools/late.py` makes a disposable Overworld shaderpack, **without Flow**. It exports two extra real samples inside composite 12: HDR just before the curve, and post-focus color plus scattering weight. Three extra quads evaluate the proposed tails on the same real image. The final output encodes each alternative's maximum absolute RGB error against 7, magnified 16×. This isolates arithmetic and draw cost, not the extra work of transporting and reprojecting multiple HDR fields. It is not a production pack. Use the ordinary pack options, clear weather and `DOF_QUALITY=1` for the gather test. Use `tools/late.txt` with the isolated runner and a fresh work directory. Repeat without the DOF override and with `--negative` at creation **and** scoring for the DOF-on control.
+
+```sh
+python3 tools/late.py "$out/AuramBliss" --copy-from "$PACK/minecraft/shaderpacks/AuramBliss"
+python3 tools/late.py "$out/game/minecraft/bliss-frames/fixed.png"
+python3 tools/late.py "$out/game/minecraft/bliss-frames/moving.png"
+```
+
+M4 Max GLA, 1280×720, 60% scale, 90 samples each. `profiles.json` reports these GPU times in ms. A zero median means the timer did not resolve the draw. Compare the columns, not their sum. The machine was also running other clients.
+
+| Candidate | Static median/p95 | Strafe median/p95 | Mean max RGB error in 8-bit steps, static / strafe |
+| --- | ---: | ---: | ---: |
+| Reference 12 including extra exports | .234 / .429 | .209 / .425 | reference |
+| 13: curve, transfer and storage dither from HDR | .000 / .119 | .000 / .156 | .045 / .045 |
+| 14: reuse focus, combine bloom, rods, curve and transfer | .047 / .153 | .059 / .195 | .032 / .032 |
+| 15: gather bokeh again, combine and convert | .211 / .457 | .193 / .377 | .375 / .375 |
+
+The last comparison uses a 16-bit normalized destination rather than 8-bit. All positive p99 errors were at most one step; omitting bloom and bypassing focus gave 13.18 and 3.38 steps in the static control, even with the measurement clipped at 15.94. With DOF disabled the cached version matched exactly. The crop excludes chat.
+
+Keep 12 together. Repeating focus costs nearly as much as 12 and needs correctly focused depth and color mipmaps at every pose. The cheaper variants still need higher precision snapshots, exposure, dimension state, registered bloom and fog, and special handling for rain, dust and moon shading. A cached bloom halo has no unique surface depth. Moving just the transfer would require an HDR warp and still leave the native conversion for fallback. None of these tests demonstrates an end-to-end win over the single weather-complete 7. Reconsider only with a timed, registered HDR transport and moving-edge comparisons.
+
+## Resource costs
+
+Each of the four mixed slots can own three RGBA8 textures (clean, backdrop, composite) and one RGBA16F surface. The synthesized world and optional grade target cost another two RGBA8 images. That is 88 bytes per output pixel, about 77 MiB at 720p, 174 MiB at 1080p or 696 MiB at 4K before layer captures, noise, grids, driver overhead and the game. Compared with the old two-color slots, the extra backdrop and two scratch images account for up to 24 bytes/pixel. Cold real-only uses one color and one surface plus an optional grade image (16 bytes/pixel). Warm scratch storage can survive a toggle. These are allocation estimates, not measured VRAM. Keep the direct and mixed slots mutually exclusive. The renderer recycles them behind fences. Pressure reduces search and repairs with a 0.5–4 s retry delay, not by disabling shader settings or adding another frame of latency.

@@ -72,6 +72,7 @@ public final class Reference {
             System.out.println(glGetString(GL_RENDERER) + " " + glGetString(GL_VERSION));
             if (arguments[2].equals("resolve")) {
                 suite.checkResolve();
+                suite.checkSceneCoverage();
                 return;
             }
             if (suite.timing && suite.variant.equals("grid")) {
@@ -597,6 +598,25 @@ public final class Reference {
         var bytes = BufferUtils.createByteBuffer(image.capacity() * (field ? 2 : 1));
         glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, field ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, bytes);
         return bytes;
+    }
+
+    private void checkSceneCoverage() {
+        var before = frame();
+        var current = frame();
+        try (var warp = new Warp()) {
+            before.post = current.post = new PostSource("", false, true, "qa", .6f);
+            for (int coverage : new int[]{0, 128, 255}) {
+                source(before, "rain", START, START);
+                source(current, "rain", START + 50_000_000, START);
+                for (int offset = 0; offset < overlay.capacity(); offset += 4)
+                    overlay.putInt(offset, 0x88552200 | coverage);
+                upload(current);
+                warp.scan(current, before);
+                if (warp.sceneChanged() != (coverage < 255))
+                    throw new AssertionError("Rain detection under graded HUD coverage " + coverage);
+            }
+            System.out.println("Rain visible through clear and translucent HUD, hidden behind opaque HUD");
+        } finally { before.close(); current.close(); }
     }
 
     private void checkResolve() {

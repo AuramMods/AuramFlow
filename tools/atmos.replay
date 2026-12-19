@@ -1,0 +1,46 @@
+after snapshot pack=AuramBliss
+focus
+vsync true
+fov 75
+sweep 20 0 0
+open
+target=120
+apply
+close
+cow true
+wait 4
+dump spancow
+wait 2
+dump spancow2
+wait 2
+swing spanblade 120
+wait 2
+dump spansmoke
+cow false
+after server execute as @p run weather affect wind
+wait 17
+dump spanrain
+wait 2
+dump spanrain2
+wait 2
+open
+debug=MATERIAL
+apply
+close
+dump anywet
+wait 2
+open
+debug=NORMAL
+objects=false
+apply
+close
+dump spanrainoff
+wait 2
+open
+objects=true
+apply
+close
+dump spanrestored
+wait 2
+sweep 0 0 0
+blur

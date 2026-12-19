@@ -3,6 +3,7 @@ package art.arcane.auramflow.display;
 final class Trajectory {
     record Sample(long time, float phase, View.Turn turn, boolean rotated) {}
 
+    private static final double MAX_CATCH_UP = 1.5;
     private final long budget;
     private long display, sample, endpoint, previousGap;
     private double speed = 1;
@@ -19,8 +20,10 @@ final class Trajectory {
     boolean takeNext(Snapshot current, Snapshot next, long deadline, long period) {
         if (!next.compatible(current) || next.settings != current.settings || finished(current.view, deadline)) return true;
         long gap = next.view.time() - current.view.time();
-        return gap <= period || deadline - current.submitted >= Cadence.STALL
-                || deadline - next.submitted >= budget - gap;
+        if (gap <= period || deadline - current.submitted >= Cadence.STALL
+                || deadline - next.submitted >= budget - gap) return true;
+        speed = Math.max(speed, Math.min(MAX_CATCH_UP, (double)previousGap / gap));
+        return finished(current.view, deadline);
     }
 
     Sample evaluate(View source, View before, long deadline, long submitted, long period, boolean stationary) {
@@ -38,7 +41,7 @@ final class Trajectory {
                 elapsed = reset ? age : elapsed - Math.round((before.time() - sample) / speed);
                 sample = before.time();
                 long waiting = Math.max(0, age - Math.max(period, gap / 2));
-                speed = Math.max(minimumSpeed, 1 + Math.min(.5, (double)waiting / gap));
+                speed = Math.max(minimumSpeed, Math.min(MAX_CATCH_UP, 1 + (double)waiting / gap));
                 if (held && previousGap > 0 && gap > previousGap * 3 / 2) {
                     speed = Math.max(speed, (double)gap / Math.max(2 * period, previousGap));
                 }

@@ -24,14 +24,20 @@ vec3 auramPresentV1(vec2 point) {
 
 
 def verify(game, fallback):
-    traces = [row for log in (game / 'logs').glob('auramflow-*.json')
+    traces = [row for log in sorted((game / 'logs').glob('auramflow-*.json'))
               for row in json.loads(log.read_text())['swaps']]
-    if not fallback:
-        assert any(row.get('finish') and row['kind'] == 'GENERATED' for row in traces)
-        assert any(row.get('finish') and row['kind'] == 'REAL' for row in traces)
+    assert traces and all(left['returnNanos'] < right['returnNanos'] for left, right in zip(traces, traces[1:]))
+    direct = [row for row in traces if row['path'] == 'Disabled']
+    assert direct and all(row['kind'] == 'REAL' and not row.get('timing') and not row.get('motion') for row in direct)
+    if fallback:
+        assert all(not row.get('finish') and row['kind'] != 'GENERATED' for row in traces)
+    else:
+        revisions = {row.get('finish') for row in traces}
+        assert len(revisions) == 1 and None not in revisions, revisions
+        assert {row['kind'] for row in traces} == {'GENERATED', 'REAL', 'REPEAT'}
     for label in ['spancold', 'spanpan', 'spanoff', 'spanback']:
         files = sorted(game.glob(f'{label}-*.png'))
-        assert files, label
+        assert len(files) == 10, label
         real_only = label in ['spancold', 'spanoff']
         phases = set()
         for filename in files:
@@ -40,6 +46,7 @@ def verify(game, fallback):
             match = (abs(image[:, :, 0] - stripe) <= 1) & (abs(image[:, :, 2] - 223) <= 1)
             if fallback:
                 assert match.mean() < .01, filename
+                assert image[image.shape[0] // 3:2 * image.shape[0] // 3].std() > 5, filename
                 continue
             green = image[:, :, 1]
             phase = max((64, 191), key=lambda value: (match & (abs(green - value) <= 1)).sum())
