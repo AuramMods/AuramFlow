@@ -25,6 +25,7 @@ public final class FrameMeter {
     private final long[] times = new long[4096];
     private final boolean[] renders = new boolean[times.length];
     private long lastSource = Long.MIN_VALUE;
+    private volatile long lastStop = Long.MIN_VALUE;
     private int cursor;
     private int size;
     private long dropped, failed, produced, late;
@@ -34,6 +35,7 @@ public final class FrameMeter {
     private volatile long gpuNanos;
 
     public void load(String tier, long elapsed) {
+        if (tier.equals("OFF")) lastStop = System.nanoTime();
         this.tier = tier;
         if (elapsed > 0 || tier.equals("OFF")) gpuNanos = elapsed;
     }
@@ -82,7 +84,7 @@ public final class FrameMeter {
             int index = (cursor + times.length - offset) % times.length;
             if (now - times[index] >= 1_000_000_000L) break;
             if (renders[index]) real++;
-            else generated++;
+            else if (times[index] > lastStop) generated++;
         }
         return new Rates(real, generated);
     }

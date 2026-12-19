@@ -68,7 +68,7 @@ final class Snapshot {
             try {
                 glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
                 world = allocate(false, width, height);
-                composite = allocate(false, width, height);
+                if (fps != 0) composite = allocate(false, width, height);
                 if (motion != 0) {
                     reader = glGenFramebuffers();
                     surface = allocate(true, width, height);

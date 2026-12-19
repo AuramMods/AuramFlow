@@ -33,6 +33,7 @@ public final class Replay {
     private float panOrigin;
     private boolean movingCow;
     private boolean tooltip;
+    private boolean coverage;
     private BookFixture book;
     private long animateAt;
     private String capture;
@@ -45,6 +46,15 @@ public final class Replay {
     }
 
     private void overlay(net.minecraftforge.client.event.RenderGuiEvent.Post event) {
+        if (coverage) {
+            var hud = event.getGuiGraphics();
+            int left = hud.guiWidth() / 4;
+            int top = hud.guiHeight() / 8;
+            hud.fill(left, top, left * 2, top * 2, 0x80ff0000);
+            hud.fill(left * 2, top, left * 3, top * 2, 0xff00ff00);
+            hud.fill(left + left / 2, top, left * 2, top * 2, 0x8000ff00);
+            hud.flush();
+        }
         if (book != null && !book.render(event.getGuiGraphics())) book = null;
         if (!tooltip) return;
         var game = Minecraft.getInstance();
@@ -198,6 +208,8 @@ public final class Replay {
                 Recorder.freeze(Boolean.parseBoolean(command.substring(7)));
             } else if (command.startsWith("cow ")) {
                 movingCow = Boolean.parseBoolean(command.substring(4));
+            } else if (command.startsWith("coverage ")) {
+                coverage = Boolean.parseBoolean(command.substring(9));
             } else if (command.startsWith("tooltip ")) {
                 tooltip = Boolean.parseBoolean(command.substring(8));
             } else if (command.equals("book")) {

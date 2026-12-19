@@ -445,6 +445,16 @@ class CadenceTest {
         assertEquals("119 FPS (59r+60g)", meter.rates(1_000_000_000L).label());
     }
 
+    @Test void disablingGenerationClearsOnlyTheSyntheticPartOfTheRate() {
+        var meter = new FrameMeter();
+        long now = System.nanoTime();
+        meter.presented(now - 2, FrameMeter.Kind.REAL, 7, 0, 0, 0);
+        meter.presented(now - 1, FrameMeter.Kind.GENERATED, 7, 0, 0, -.5f);
+        assertEquals("2 FPS (1r+1g)", meter.rates(now).label());
+        meter.load("OFF", 0);
+        assertEquals("1 FPS (1r+0g)", meter.rates(now).label());
+    }
+
     @Test void aQuietSceneStillCountsNewSourcesButNotHolds() {
         var meter = new FrameMeter();
         for (int slot = 0; slot < 120; slot++) {

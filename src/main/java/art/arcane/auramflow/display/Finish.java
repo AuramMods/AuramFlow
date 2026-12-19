@@ -7,8 +7,10 @@ import static org.lwjgl.opengl.GL32C.*;
 final class Finish implements AutoCloseable {
     private final int array = glGenVertexArrays();
     private final int framebuffer = glGenFramebuffers();
+    private final int real = glGenFramebuffers();
+    private static final View.Turn STILL = new View.Turn(0, 0);
     private PostSource selected;
-    private int program, phase, texelSize;
+    private int program, phase, texelSize, worldOnly;
     private Layer.Uniforms layers;
     private int image, width, height;
 
@@ -26,6 +28,8 @@ final class Finish implements AutoCloseable {
             glUniform1i(glGetUniformLocation(program, "flowAether"), source.aether() ? 1 : 0);
             phase = glGetUniformLocation(program, "flowPhase");
             texelSize = glGetUniformLocation(program, "texelSize");
+            worldOnly = glGetUniformLocation(program, "worldOnly");
+            glUniform1i(glGetUniformLocation(program, "hudCoverage"), 1);
             layers = new Layer.Uniforms(program);
             AuramFlow.LOG.info("AuramFlow: presentation {} linked", source.revision());
             return true;
@@ -55,18 +59,36 @@ final class Finish implements AutoCloseable {
         }
     }
 
+    boolean direct(Snapshot source, int destination) {
+        if (!select(source.post)) return false;
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, real);
+        try {
+            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, destination, 0);
+            if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+                throw new IllegalStateException("Incomplete real presentation target");
+            draw(source, source, 0, STILL, false);
+            int error = glGetError();
+            if (error != GL_NO_ERROR) throw new IllegalStateException("Real presentation GL error " + error);
+            return true;
+        } finally {
+            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        }
+    }
+
     void draw(Snapshot source, Snapshot before, float fraction, View.Turn turn, boolean synthesized) {
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        if (source.fps != 0) glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         glViewport(0, 0, source.width, source.height);
         glBindVertexArray(array);
         glUseProgram(program);
         bind(0, source.world);
-        bind(1, source.composite);
+        bind(1, source.fps == 0 ? source.world : source.composite);
         bind(2, source.surface == 0 ? source.world : source.surface);
         bind(3, synthesized ? image : source.world);
         layers.bind(source, before, fraction, turn);
         glUniform2f(texelSize, 1f / source.width, 1f / source.height);
         glUniform1f(phase, fraction);
+        glUniform1i(worldOnly, source.fps == 0 ? 1 : 0);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
 
@@ -78,6 +100,7 @@ final class Finish implements AutoCloseable {
     @Override public void close() {
         glDeleteTextures(image);
         glDeleteFramebuffers(framebuffer);
+        glDeleteFramebuffers(real);
         glDeleteVertexArrays(array);
         if (program != 0) glDeleteProgram(program);
     }

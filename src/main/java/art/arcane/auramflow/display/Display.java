@@ -28,6 +28,8 @@ public final class Display {
     private int width, height;
     private Presenter presenter;
     private Snapshot writing;
+    private final Snapshot direct = new Snapshot();
+    private boolean generate, processed;
     private Debris debris = new Debris();
     private GpuTimer captureTimer, compositeTimer;
     private View view;
@@ -37,6 +39,7 @@ public final class Display {
     private PostSource post;
     private Matrix4f shadowView;
     private boolean failed;
+    private boolean wasEnabled;
     private String reason;
     private static long renderStart;
     private static boolean skipped;
@@ -160,8 +163,8 @@ public final class Display {
                 awaitGpu(ready);
                 ready = 0;
             }
-            action.run();
-            if (sharedTexture) done = fence();
+            try { action.run(); }
+            finally { if (sharedTexture) done = fence(); }
         } finally {
             glfwMakeContextCurrent(producer);
             GL.setCapabilities(game);
@@ -177,6 +180,7 @@ public final class Display {
     }
 
     public static void begin() {
+        Coverage.end();
         renderStart = System.nanoTime();
         skipped = false;
         if (active == null) return;
@@ -185,6 +189,8 @@ public final class Display {
         active.debris.clear();
         active.surface = active.pipeline = 0;
         active.post = null;
+        active.processed = false;
+        active.generate = false;
         active.shadowView = null;
         if (active.writing != null) {
             active.presenter.discard(active.writing);
@@ -262,14 +268,11 @@ public final class Display {
 
     private void sample(Minecraft game, Matrix4f projection) {
         Settings settings = Settings.current();
-        if (!settings.enabled) {
-            reason = "Disabled";
-            failed = false;
-            return;
-        }
+        if (settings.enabled != wasEnabled) failed = false;
+        wasEnabled = settings.enabled;
         if (failed) { reason = "Render error"; return; }
         if (game.level == null || game.getOverlay() != null) { reason = "Loading"; return; }
-        if (!game.isWindowActive() || glfwGetWindowAttrib(output.window, GLFW_ICONIFIED) != 0) {
+        if (glfwGetWindowAttrib(output.window, GLFW_ICONIFIED) != 0) {
             reason = "Background";
             return;
         }
@@ -280,8 +283,10 @@ public final class Display {
             refresh = mode == null ? game.getWindow().getRefreshRate() : mode.refreshRate();
             refreshAt = now + 500_000_000L;
         }
-        target = settings.effectiveTarget(refresh, output.interval != 0);
-        reason = "Resize";
+        generate = settings.enabled && game.isWindowActive();
+        target = generate ? settings.effectiveTarget(refresh, output.interval != 0) : 0;
+        reason = generate ? "Resize" : settings.enabled ? "Background" : "Disabled";
+        if (!generate) stop();
         var camera = game.gameRenderer.getMainCamera();
         var position = camera.getPosition();
         var subject = game.getCameraEntity();
@@ -291,7 +296,7 @@ public final class Display {
     }
 
     public static void debris(Object token, double east, double up, double south, double radius, Vector3d rotation) {
-        if (RenderSystem.isOnRenderThread() && active != null && active.view != null && active.writing == null)
+        if (RenderSystem.isOnRenderThread() && active != null && active.generate && active.view != null && active.writing == null)
             active.debris.capture(token, east, up, south, radius, rotation);
     }
 
@@ -300,11 +305,24 @@ public final class Display {
     }
 
     private void capture(RenderTarget targetBuffer, float partial) {
+        if (!generate) {
+            if (post == null || failed) return;
+            try {
+                direct.begin(targetBuffer, view, Settings.current(), 0, surface, pipeline, sequence + 1);
+                direct.post = post;
+                onWindow(() -> processed = output.finish.direct(direct, targetBuffer.getColorTextureId()), true);
+            } catch (RuntimeException failure) {
+                failed = true;
+                AuramFlow.LOG.error("AuramFlow: keeping standalone world after real finish failure", failure);
+            }
+            return;
+        }
         if (presenter != null && presenter.failed) {
             failed = true;
             return;
         }
         if (presenter == null) {
+            direct.close();
             presenter = new Presenter(output);
             AuramFlow.LOG.debug("AuramFlow: presenting at up to {} fps, monitor {} Hz, {}x{}", target, refresh, targetBuffer.viewWidth, targetBuffer.viewHeight);
         }
@@ -326,6 +344,7 @@ public final class Display {
             try { writing.begin(targetBuffer, view, Settings.current(), target, surface, pipeline, sequence + 1); }
             finally { if (captureTimer != null) captureTimer.end(); }
             writing.post = post;
+            if (post != null) Coverage.begin(targetBuffer.frameBufferId);
             var game = Minecraft.getInstance();
             var player = game.player;
             Debris spare = writing.debris;
@@ -347,6 +366,7 @@ public final class Display {
                     ? new Snapshot.Hands(Item.getId(player.getMainHandItem().getItem()), Item.getId(player.getOffhandItem().getItem())) : null;
             writing.renderStart = renderStart;
         } catch (RuntimeException failure) {
+            Coverage.end();
             presenter.discard(writing);
             writing = null;
             failed = true;
@@ -355,6 +375,7 @@ public final class Display {
     }
 
     public static void blit(RenderTarget target, int width, int height) {
+        Coverage.end();
         if (active == null) return;
         active.source = target;
         active.width = width;
@@ -414,6 +435,7 @@ public final class Display {
         onWindow(() -> {
             try {
                 output.real(target.getColorTextureId(), target.viewWidth, target.viewHeight, width, height);
+                if (processed) FrameMeter.INSTANCE.finish(post.revision());
                 output.swap(FrameMeter.Kind.REAL, sequence, System.nanoTime(), 0);
             } catch (RuntimeException failure) {
                 AuramFlow.LOG.error("AuramFlow: retrying display after failed blit", failure);
@@ -437,6 +459,8 @@ public final class Display {
     public static void close() {
         if (active == null) return;
         active.stop();
+        Coverage.end();
+        active.direct.close();
         if (active.captureTimer != null) active.captureTimer.close();
         if (active.compositeTimer != null) active.compositeTimer.close();
         active.output.attach();

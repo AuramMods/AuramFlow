@@ -44,6 +44,12 @@ def verify(game, fallback):
             green = image[:, :, 1]
             phase = max((64, 191), key=lambda value: (match & (abs(green - value) <= 1)).sum())
             assert (match & (abs(green - phase) <= 1)).mean() > .60, filename
+            height, width = green.shape
+            row = image[height * 3 // 16]
+            for amount, foreground, column in [(0., [0, 255, 0], 10), (.5, [128, 0, 0], 5), (.25, [64, 128, 0], 7)]:
+                for pixel in range(width * column // 16, width * column // 16 + 4):
+                    expected = np.array([stripe[pixel], phase, 223]) * amount + foreground
+                    assert abs(row[pixel] - expected).max() <= 3, (filename, pixel, row[pixel], expected)
             phases.add(phase)
             if real_only:
                 assert filename.stem.endswith('-REAL') and phase == 64, filename
