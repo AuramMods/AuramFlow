@@ -12,6 +12,7 @@ final class Warp implements AutoCloseable {
     private final int program;
     private final int array;
     private final int transform, priorTransform;
+    private final int sourceOffset, priorOffset;
     private final int timing, policy, protection, weights;
     private final int movement;
     private final int region, pose, animation;
@@ -32,6 +33,8 @@ final class Warp implements AutoCloseable {
         animation = glGetUniformLocation(program, "animation");
         transform = glGetUniformLocation(program, "sourceFromTarget");
         priorTransform = glGetUniformLocation(program, "priorFromSource");
+        sourceOffset = glGetUniformLocation(program, "sourceOffset");
+        priorOffset = glGetUniformLocation(program, "priorOffset");
         timing = glGetUniformLocation(program, "timing");
         policy = glGetUniformLocation(program, "policy");
         protection = glGetUniformLocation(program, "protection");
@@ -171,6 +174,12 @@ final class Warp implements AutoCloseable {
         glUniform3f(movement, refine ? .85f : 0f, worldMotion ? fraction : 0,
                 stationary ? 1 : !worldMotion || (light || !options.repair) && !refine ? -1 : 0);
         glUniform4f(timing, advance, Settings.residualLimit(source.height), Refinement.DEPTH_TOLERANCE, light ? 0 : options.edge);
+        if (advance != 0 && source.surface != 0 && before.surface != 0) {
+            var current = source.view.cameraOffset(before.view, -advance);
+            var prior = before.view.cameraOffset(source.view, 1 + advance);
+            glUniform3f(sourceOffset, current.x, current.y, current.w);
+            glUniform3f(priorOffset, prior.x, prior.y, prior.w);
+        }
         glUniform4i(policy, source.surface == 0 ? 0 : source.follows(before) ? 2 : 1, options.debug.ordinal(), groups,
                 options.portals && source.follows(before) && before.surface != 0 ? 1 : 0);
         glUniform4f(protection, 1, before.surface != 0 ? 1 : 0, .7f, .75f);

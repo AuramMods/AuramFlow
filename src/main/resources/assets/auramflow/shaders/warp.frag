@@ -21,6 +21,8 @@ uniform vec4 animation;
 uniform vec3 movement;
 uniform mat4 sourceFromTarget;
 uniform mat4 priorFromSource;
+uniform vec3 sourceOffset;
+uniform vec3 priorOffset;
 uniform vec4 timing;
 uniform ivec4 policy;
 uniform vec4 protection;
@@ -50,6 +52,72 @@ float coverage(vec4 clip) {
 vec2 mirrorEdge(vec2 point) {
     return 1.0 - abs(1.0 - abs(clamp(point, vec2(-.5), vec2(1.5))));
 }
+bool scenery(float kind) {
+    return kind == 1.0 || kind == 2.0 || kind == 3.0 || kind == 5.0 || kind == 6.0;
+}
+
+vec2 skySample(sampler2D depths, vec2 point, vec2 size) {
+    vec2 center = floor(point * size) + .5;
+    vec2 neighbor = center + sign(point * size - center);
+    return texture(depths,neighbor / size).w == 2.0 ? point : center / size;
+}
+
+bool uncoveredSky(sampler2D depths, vec4 clip, vec3 offset, out vec2 point) {
+    if (clip.w <= .001) return false;
+    vec2 ray = clip.xy / clip.w * .5 + .5;
+    vec4 seed = texture(depths,ray);
+    if (!scenery(seed.w)) return false;
+    point = ray + (.5 * offset.xy - (ray - .5) * offset.z) / max(.001,seed.z);
+    if (!inside(point) || texture(depths,point).w != 2.0) return false;
+    vec2 closer = mix(ray,point,.5);
+    if (inside(closer) && texture(depths,closer).w == 2.0) point = closer;
+    return true;
+}
+
+float terrainHit(sampler2D depths, vec4 clip, vec3 offset, vec2 size, vec4 local, out vec2 point, out vec4 field) {
+    vec2 ray = clip.xy / max(clip.w, .001) * .5 + .5;
+    vec2 travel = .5 * offset.xy - (ray - .5) * offset.z;
+    vec4 seed = texture(depths, ray);
+    bool useLocal = scenery(local.w) && local.z < seed.z * .9;
+    if (seed.w == 2.0 && !useLocal) {
+        point = ray;
+        field = seed;
+        return clip.w > .001 && inside(ray) ? 65000.0 : 0.0;
+    }
+    float start = 1.0 / max(.001, useLocal ? local.z : seed.z);
+    point = ray + travel * start;
+    field = texture(depths, point);
+    bool crossedSky = field.w == 2.0;
+    if (crossedSky) {
+        start *= 1.0 - timing.z;
+        point = ray + travel * start;
+        field = texture(depths,point);
+    }
+    float measured = 1.0 / max(.001, field.z);
+    float pixels = length(travel * size);
+    if (abs(measured - start) * pixels > .35) {
+        float ratio = measured / start;
+        bool planar = !useLocal && !crossedSky && ratio > .7 && ratio < 1.3;
+        float refined = planar ? start / (2.0 - ratio) : measured;
+        point = ray + travel * refined;
+        field = texture(depths, point);
+        float observed = 1.0 / max(.001, field.z);
+        if (abs(observed - refined) * pixels > .65) {
+            float slope = (observed - measured) / (refined - start);
+            refined += (observed - refined) / clamp(1.0 - slope, .5, 3.0);
+            point = ray + travel * refined;
+            field = texture(depths, point);
+            if (abs(1.0 / max(.001, field.z) - refined) * pixels > 1.25) {
+                if (seed.w != 2.0) return 0.0;
+                point = ray;
+                field = seed;
+            }
+        }
+    }
+    if (clip.w <= .001 || field.z <= offset.z || !inside(point) || !scenery(field.w)) return 0.0;
+    return field.w == 2.0 ? 65000.0 : (field.z - offset.z) / clip.w;
+}
+
 vec2 displacement(vec4 field, vec2 point, vec2 rotation, vec2 size) {
     if (policy.x != 2 || timing.x == 0.0 || field.w == 0.0 || field.w == 2.0 || field.w == 8.0 || field.w >= 10.0) return rotation;
     vec2 shift = (point + field.xy - priorPoint(point)) * timing.x;
@@ -213,9 +281,42 @@ void main() {
         return;
     }
     vec2 projected = uv + rotation;
+    vec2 sampleUV = projected;
+    vec4 field = base;
+    bool mapped = false;
+    if (timing.x != 0.0 && movement.z <= 0.0 && policy.x == 2 && policy.y == 0 && protection.y > 0.0
+            && scenery(base.w) && scenery(texture(surface, projected).w)) {
+        vec2 currentPoint, olderPoint;
+        vec4 currentField, olderField;
+        float distanceNow = terrainHit(surface, position, sourceOffset, size, base, currentPoint, currentField);
+        vec4 previous = priorFromSource * position;
+        float distanceThen = terrainHit(priorSurface, previous, priorOffset, size,
+                texture(priorSurface,uv), olderPoint, olderField);
+        if (distanceThen > 0.0 && (distanceNow == 0.0 || distanceThen < distanceNow * .98)
+                && scenery(currentField.w) && !handEdge(priorSurface,olderPoint)) {
+            if (olderField.w == 2.0) olderPoint = skySample(priorSurface,olderPoint,size);
+            color = vec4(compose(size,texture(history,olderPoint).rgb,original,finalPixel),1.0);
+            return;
+        }
+        if (distanceNow > 0.0) {
+            mapped = true;
+            sampleUV = currentField.w == 2.0 ? skySample(surface,currentPoint,size) : currentPoint;
+            field = currentField;
+        } else if (distanceThen == 0.0 && scenery(currentField.w) && scenery(olderField.w)) {
+            vec2 sky;
+            if (uncoveredSky(surface,position,sourceOffset,sky)) {
+                color = vec4(compose(size,texture(world,skySample(surface,sky,size)).rgb,original,finalPixel),1.0);
+                return;
+            }
+            if (uncoveredSky(priorSurface,previous,priorOffset,sky)) {
+                color = vec4(compose(size,texture(history,skySample(priorSurface,sky,size)).rgb,original,finalPixel),1.0);
+                return;
+            }
+        }
+    }
     float border = coverage(position);
     const float overlap = .14;
-    if (policy.y == 0 && !locked(base.w) && border < overlap && movement.z <= 0.0) {
+    if (!mapped && policy.y == 0 && !locked(base.w) && border < overlap && movement.z <= 0.0) {
         vec4 previous = priorFromSource * position;
         vec2 prior = previous.xy / max(previous.w,.001) * .5 + .5;
         float pastBorder = coverage(previous);
@@ -241,7 +342,7 @@ void main() {
             return;
         }
     }
-    if (policy.y == 0 && policy.x > 0) {
+    if (!mapped && policy.y == 0 && policy.x > 0) {
         vec4 candidate = movement.z > 0.0 ? base : texture(surface,uv + rotation);
         if (base.w == 9.0 || (candidate.w == 9.0 && !locked(base.w))) {
             color = vec4(compose(size,portalSample(base,candidate,rotation,size,original),original,finalPixel),1.0);
@@ -259,8 +360,11 @@ void main() {
         color = vec4(compose(size,original,original,finalPixel),1.0);
         return;
     }
-    vec2 sampleUV = uv + rotation;
     if (movement.z < 0.0 && policy.y == 0) {
+        if (mapped) {
+            color = vec4(compose(size,texture(world,sampleUV).rgb,original,finalPixel),1.0);
+            return;
+        }
         vec4 seed = policy.x > 0 ? texture(surface,sampleUV) : base;
         sampleUV = uv + displacement(seed,sampleUV,rotation,size);
         if (!inside(sampleUV)) sampleUV = uv + rotation;
@@ -269,8 +373,7 @@ void main() {
         return;
     }
     float confidence = 1.0;
-    vec4 field = base;
-    if (policy.x > 0 && movement.z <= 0.0 && timing.x != 0.0) {
+    if (!mapped && policy.x > 0 && movement.z <= 0.0 && timing.x != 0.0) {
         vec4 seed = texture(surface, sampleUV);
         sampleUV = uv + displacement(seed, sampleUV, rotation, size);
         field = texture(surface, sampleUV);
@@ -338,7 +441,7 @@ void main() {
     vec3 result = texture(world, sampleUV).rgb;
     if (!inside(sampleUV) || (policy.x > 0 && confidence > 0.0 && timing.w > 0.0
             && (protectedEdge(sampleUV) || protectedEdge(uv)))) confidence = 0.0;
-    if (movement.y < 0.0 && (timing.x != 0.0 || dot(residual,residual) > 0.0) && movement.z <= 0.0 && policy.x == 2 && field.w > 0.0 && field.w < 8.0) {
+    if (movement.y < 0.0 && ((!mapped && timing.x != 0.0) || dot(residual,residual) > 0.0) && movement.z <= 0.0 && policy.x == 2 && field.w > 0.0 && field.w < 8.0) {
         vec2 prior = sampleUV + field.xy + residual;
         vec4 older = texture(priorSurface, prior);
         vec3 past = texture(history, prior).rgb;

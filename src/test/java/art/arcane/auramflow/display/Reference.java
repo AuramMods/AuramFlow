@@ -1,7 +1,10 @@
 package art.arcane.auramflow.display;
 
 import art.arcane.auramflow.Settings;
+import org.joml.Intersectionf;
 import org.joml.Matrix4f;
+import org.joml.Vector2f;
+import org.joml.Vector3f;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
 
@@ -67,6 +70,9 @@ public final class Reference {
                 suite.checkTurnEdges();
                 suite.checkPairCoverage();
             }
+            boolean block = suite.checkOrbit(false);
+            boolean tree = suite.checkOrbit(true);
+            if (!block || !tree) throw new AssertionError("Orbit visibility: block=" + block + ", tree=" + tree);
             suite.checkShoreAndMap();
             suite.run("spin", 20, 120, 48);
             suite.run("entity", 60, 360, 72);
@@ -297,6 +303,121 @@ public final class Reference {
         return new View(time, 1, yaw, 0, yaw, 0, 0, 0, 0, projection);
     }
 
+    private View orbit(boolean tree, float step, long time) {
+        float yaw = 22 + step * 14, pitch = tree ? -28 - step * 7 : 22 - step * 4;
+        var lens = new Matrix4f().perspective((float)Math.toRadians(70), (float)width / height, .05f, 512);
+        return new View(time, 1, yaw, pitch, yaw, pitch,
+                .85 + step * .51, (tree ? .12 : .94) - step * .13, -2.1 + step * .27, lens);
+    }
+
+    private record Box(Vector3f low, Vector3f high) {
+        Box(float left, float bottom, float front, float right, float top, float back) {
+            this(new Vector3f(left, bottom, front), new Vector3f(right, top, back));
+        }
+    }
+
+    private static final Box[] BLOCK = { new Box(-.5f, -.5f, -.5f, .5f, .5f, .5f) };
+    private static final Box[] TREE = {
+            new Box(-.32f, -3, -.32f, .32f, 4, .32f),
+            new Box(-1.4f, .65f, -.24f, 1.1f, .88f, 0),
+            new Box(-1.6f, 1.16f, -.08f, 1.5f, 1.36f, .12f),
+            new Box(-1.6f, 1.36f, -.08f, -1.4f, 2.3f, .12f),
+            new Box(-1.5f, 1.72f, .45f, 1.5f, 1.9f, .62f),
+            new Box(.92f, .88f, -.24f, 1.1f, 2.1f, 0)
+    };
+
+    private void terrain(View camera, View previous, boolean tree) {
+        var facing = new Matrix4f().rotateY((float)Math.toRadians(-camera.yaw() - 180))
+                .rotateX((float)Math.toRadians(-camera.pitch()));
+        var prior = new Matrix4f(previous.projection()).rotateX((float)Math.toRadians(previous.pitch()))
+                .rotateY((float)Math.toRadians(previous.yaw() + 180));
+        var origin = new Vector3f((float)camera.east(), (float)camera.up(), (float)camera.south());
+        var boxes = tree ? TREE : BLOCK;
+        var hit = new Vector2f();
+        var ray = new Vector3f();
+        var point = new Vector3f();
+        for (int row = 0; row < height; row++) {
+            for (int column = 0; column < width; column++) {
+                float screenX = (column + .5f) / width, screenY = (row + .5f) / height;
+                facing.transformDirection(ray.set((2 * screenX - 1) / camera.projection().m00(),
+                        (2 * screenY - 1) / camera.projection().m11(), -1));
+                float depth = 65000;
+                for (var box : boxes) {
+                    if (Intersectionf.intersectRayAab(origin, ray, box.low, box.high, hit)) depth = Math.min(depth, hit.x);
+                }
+                boolean solid = depth < 65000;
+                if (!tree && !solid && ray.y < 0) depth = Math.min(depth, (origin.y + .5f) / -ray.y);
+                point.set(origin).fma(depth, ray);
+                int index = (row * width + column) * 4;
+                int faces = (point.x > .49 ? 1 : 0) + (point.y > .49 ? 1 : 0) + (point.z < -.49 ? 1 : 0);
+                int ink = !tree && faces >= 2 ? 0xf0 : 0x10;
+                int floor = tree ? 255 : (int)(128 + 100 * Math.sin(14 * point.x));
+                image.putInt(index, solid ? 0xf00000ff | (ink << 16) : 0x100000ff | (floor << 8));
+                point.sub((float)previous.east(), (float)previous.up(), (float)previous.south());
+                prior.transformProject(point);
+                motion.put(index, .5f * point.x + .5f - screenX).put(index + 1, .5f * point.y + .5f - screenY)
+                        .put(index + 2, depth).put(index + 3, depth == 65000 ? 2 : 1);
+            }
+        }
+        overlay.put(0, image, 0, image.capacity());
+    }
+
+    private boolean checkOrbit(boolean tree) throws IOException {
+        String scene = tree ? "tree" : "block";
+        boolean passed = true;
+        var before = frame();
+        var current = frame();
+        try (var warp = new Warp(); var pairs = timing ? null : FileChannel.open(directory.resolve(scene + ".rgba"),
+                StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+            for (String mode : new String[]{"full", "light", "bare"}) {
+                warp.light(!mode.equals("full"));
+                for (int direction : new int[]{1, -1}) {
+                    before.id = current.id + 1;
+                    current.id = before.id + 1;
+                    before.view = orbit(tree, direction > 0 ? 0 : 1, START);
+                    current.view = orbit(tree, direction > 0 ? 1 : 0, START + 66_666_667);
+                    terrain(before.view, before.view, tree);
+                    upload(before);
+                    terrain(current.view, before.view, tree);
+                    upload(current);
+                    if (!mode.equals("bare")) warp.prepare(current, before);
+                    if (timing) {
+                        timeDraw(scene + " " + mode, warp, current, before, current.view.turn(before.view, -.5f));
+                        break;
+                    }
+                    int extra = 0, missing = 0, halo = 0, outlines = 0, ground = 0;
+                    for (int slot = 1; slot < 6; slot++) {
+                        float fraction = slot / 6f - 1;
+                        warp.draw(current, before, fraction, true, current.view.turn(before.view, fraction));
+                        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                        float step = direction > 0 ? 1 + fraction : -fraction;
+                        terrain(orbit(tree, step, START + Math.round(slot * 1e9 / 90)), before.view, tree);
+                        save(pairs, pixels);
+                        save(pairs, image);
+                        for (int index = 0; index < image.capacity(); index += 4) {
+                            int difference = unsigned(index) - Byte.toUnsignedInt(image.get(index));
+                            if (difference > 112) extra++;
+                            else if (difference > 14) halo++;
+                            if (difference < -112) missing++;
+                            if (tree) continue;
+                            if (Math.abs(unsigned(index + 1) - Byte.toUnsignedInt(image.get(index + 1))) > 112) outlines++;
+                            int column = index / 4 % width;
+                            if ((column < width / 8 || column >= width * 7 / 8) && index / 4 / width < height / 2
+                                    && Math.abs(unsigned(index + 2) - Byte.toUnsignedInt(image.get(index + 2))) > 48) ground++;
+                        }
+                    }
+                    System.out.printf("Orbit %s %s direction=%d extra=%d missing=%d halo=%d outlines=%d ground=%d%n",
+                            scene, mode, direction, extra, missing, halo, outlines, ground);
+                    long samples = 5L * width * height;
+                    boolean failed = tree ? extra > samples * .003 || missing > samples * .008 || halo > 3 * width
+                            : extra + missing > samples * .004 || outlines > 3 * width || ground > samples * .001;
+                    if (failed) passed = false;
+                }
+            }
+        } finally { before.close(); current.close(); }
+        return passed;
+    }
+
     private void checkShoreAndMap() {
         var before = frame();
         var current = frame();
@@ -305,7 +426,8 @@ public final class Reference {
             before.id = 1;
             current.id = 2;
             before.view = viewAt(START, 0);
-            current.view = new View(START + 50_000_000L, 1, 0, 0, 0, 0, 1, 0, 0, projection);
+            double east = -16 * 4 / (projection.m11() * height * .5);
+            current.view = new View(START + 50_000_000L, 1, 0, 0, 0, 0, east, 0, 0, projection);
             for (var frame : new Snapshot[]{before, current}) {
                 for (int row = 0; row < height; row++) {
                     boolean water = Math.abs(row - height / 2) < height / 24;
@@ -326,7 +448,7 @@ public final class Reference {
                 for (float yaw : new float[]{0, 9, -9}) {
                     var turn = new View.Turn(yaw, 0);
                     if (timing) {
-                        timeMap(warp, current, before, turn, light);
+                        timeDraw("Map light=" + light, warp, current, before, turn);
                         continue;
                     }
                     warp.draw(current, before, -.5f, true, turn);
@@ -394,7 +516,7 @@ public final class Reference {
         }
     }
 
-    private void timeMap(Warp warp, Snapshot current, Snapshot before, View.Turn turn, boolean light) {
+    private void timeDraw(String label, Warp warp, Snapshot current, Snapshot before, View.Turn turn) {
         long[] samples = new long[100];
         int count = 0;
         try (var timer = new GpuTimer()) {
@@ -408,7 +530,7 @@ public final class Reference {
             }
         }
         java.util.Arrays.sort(samples, 0, count);
-        System.out.printf("Map light=%s yaw=%.0f samples=%d medianNs=%d%n", light, turn.yaw(), count, samples[count / 2]);
+        System.out.printf("%s yaw=%.0f samples=%d medianNs=%d%n", label, turn.yaw(), count, samples[count / 2]);
     }
 
     private void checkAdjacent(int index, int neighbor, int limit) {

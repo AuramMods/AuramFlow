@@ -1,6 +1,7 @@
 package art.arcane.auramflow.display;
 
 import org.joml.Matrix4f;
+import org.joml.Vector4f;
 
 record View(long time, int scene, float yaw, float pitch, float aimYaw, float aimPitch,
             double east, double up, double south, Matrix4f projection) {
@@ -43,6 +44,12 @@ record View(long time, int scene, float yaw, float pitch, float aimYaw, float ai
     double distance(View before) {
         double dx = east - before.east, dy = up - before.up, dz = south - before.south;
         return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    Vector4f cameraOffset(View other, float amount) {
+        var offset = new Vector4f((float)(other.east - east), (float)(other.up - up), (float)(other.south - south), 0);
+        return new Matrix4f(projection).rotateX((float)Math.toRadians(pitch))
+                .rotateY((float)Math.toRadians(yaw + 180)).transform(offset.mul(amount));
     }
 
     Matrix4f fromView(View target) {
