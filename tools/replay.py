@@ -24,6 +24,9 @@ def replay(root, script):
         await_message(log, 'joined the game', 760)
         time.sleep(15)
         for command in script.read_text().splitlines():
+            if command.startswith('after '):
+                await_message(log, 'QA_COMMAND ' + command[6:], 90)
+                continue
             if command.startswith('wait '):
                 time.sleep(float(command.split()[1]))
                 continue

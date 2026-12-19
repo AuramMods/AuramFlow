@@ -26,8 +26,12 @@ def score(root, case, blur, parity):
         differences.append((shutter.mean(), (shutter > 2).mean(), abs(control[crop] - scene[crop]).mean(),
                             abs(final[crop] - native[crop]).mean(), np.percentile(abs(final[crop] - native[crop]), 99)))
     mean, changed, finish, native, tail = np.mean(differences, axis=0)
-    print(f'{case} n={len(results)} shutter={mean:.4f} >2={changed:.3%} finish={finish:.3f} native={native:.3f} p99={tail:.2f}')
-    if not blur:
+    print(f'{case} n={len(results)} effect={mean:.4f} >2={changed:.3%} finish={finish:.3f} native={native:.3f} p99={tail:.2f}')
+    if case.startswith('fx'):
+        assert mean > .1, case
+        if case != 'fxmixed':
+            assert native <= 1.1 and tail <= 4, case
+    elif not blur:
         assert mean == 0, case
     elif case in ('pan', 'real'):
         assert mean > .005, case
@@ -40,6 +44,8 @@ if __name__ == '__main__':
     parser.add_argument('directory', type=Path)
     parser.add_argument('--no-blur', action='store_true')
     parser.add_argument('--motion-only', action='store_true')
+    parser.add_argument('--effects', action='store_true')
     args = parser.parse_args()
-    for label in ['pan', 'still', 'real', 'off']:
+    cases = ['fxwet', 'fxexit', 'fxdamage', 'fxhurt', 'fxmixed'] if args.effects else ['pan', 'still', 'real', 'off']
+    for label in cases:
         score(args.directory, label, not args.no_blur, not args.motion_only)

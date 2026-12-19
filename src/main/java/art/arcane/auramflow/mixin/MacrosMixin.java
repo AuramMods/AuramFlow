@@ -30,6 +30,7 @@ abstract class MacrosMixin implements PostSource.Provider {
         return ImmutableList.<StringPair>builder().addAll(macros).add(new StringPair("AURAM_FLOW_V1", "1"))
                 .add(new StringPair("AURAM_FLOW_WEATHER", "1"))
                 .add(new StringPair("AURAM_FLOW_CLEAN_V1", "1"))
+                .add(new StringPair("AURAM_FLOW_CAMERA_V1", "1"))
                 .add(new StringPair("AURAM_FLOW_POST_V1", "1")).build();
     }
 }

@@ -44,7 +44,7 @@ public final class Recorder {
                 copyStage("native");
                 return;
             }
-            copyStage("result");
+            if (draw != 0) copyStage("result");
             glBindTexture(GL_TEXTURE_2D, bound);
             glBindFramebuffer(GL_FRAMEBUFFER, target);
             for (int unit : new int[]{0, 3}) {
@@ -57,16 +57,31 @@ public final class Recorder {
             }
             int merged = glGetInteger(GL_TEXTURE_BINDING_2D);
             int program = glGetInteger(GL_CURRENT_PROGRAM);
-            int exposure = glGetUniformLocation(program, "flowExposure");
+            String[] parameters = request.startsWith("spanabfx")
+                    ? new String[]{"exitWater", "oneHeart", "threeHeart", "MinorDamageTaken", "CriticalDamageTaken"}
+                    : new String[]{"flowExposure"};
+            int[] locations = new int[parameters.length];
+            float[] values = new float[parameters.length];
             int control = glGenTextures();
             glBindTexture(GL_TEXTURE_2D, control);
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0L);
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, control, 0);
             glBindTexture(GL_TEXTURE_2D, merged);
-            float amount = exposure < 0 ? 0 : glGetUniformf(program, exposure);
-            glUniform1f(exposure, 0);
+            if (draw == 0) {
+                glDrawArrays(GL_TRIANGLES, 0, 3);
+                copyStage("result");
+                glBindTexture(GL_TEXTURE_2D, merged);
+            }
+            for (int index = 0; index < parameters.length; index++) {
+                int location = glGetUniformLocation(program, parameters[index]);
+                locations[index] = location;
+                if (location == -1) continue;
+                values[index] = glGetUniformf(program, location);
+                glUniform1f(location, 0);
+            }
+            if (request.startsWith("spanabfx")) System.out.println("FLOW_CAMERA " + request + " " + java.util.Arrays.toString(values));
             glDrawArrays(GL_TRIANGLES, 0, 3);
-            glUniform1f(exposure, amount);
+            for (int index = 0; index < parameters.length; index++) glUniform1f(locations[index], values[index]);
             comparison.add(new Image(control, width, height, "control"));
         } finally {
             glActiveTexture(active);

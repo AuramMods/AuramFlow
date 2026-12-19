@@ -1,0 +1,23 @@
+server gamemode spectator @p
+server gamerule doDaylightCycle false
+server gamerule naturalRegeneration false
+server time set 6000
+server fill -8 200 -8 8 200 8 stone
+server fill -8 201 7 8 210 7 oak_fence
+server fill 0 201 6 0 208 6 red_concrete
+server fill -5 201 6 -4 208 6 white_concrete
+server fill 3 201 6 4 208 6 blue_concrete
+server fill -1 201 -7 1 204 -5 water
+server tp @p 0.5 201 -2.5 0 3
+wait 16
+server tp @p 0.5 201 -5.5 0 3
+wait 4
+server tp @p 0.5 201 -2.5 0 3
+wait 9
+server fill -1 201 -7 1 204 -5 air
+server tp @p 0.5 201 0.5 0 3
+server gamemode survival @p
+wait 4
+server damage @p 16 minecraft:generic
+wait 12
+snapshot iris=true pack=AuramBliss

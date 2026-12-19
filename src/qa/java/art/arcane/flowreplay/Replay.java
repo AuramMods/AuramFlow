@@ -37,6 +37,7 @@ public final class Replay {
     private BookFixture book;
     private long animateAt;
     private String capture;
+    private String screenshot;
     private int rendered;
 
     public Replay() {
@@ -64,6 +65,13 @@ public final class Replay {
     }
 
     private void render(TickEvent.RenderTickEvent event) {
+        if (event.phase == TickEvent.Phase.END && screenshot != null) {
+            var game = Minecraft.getInstance();
+            Recorder.arm("any" + screenshot, game.getWindow().getWidth(), game.getWindow().getHeight());
+            net.minecraft.client.Screenshot.grab(game.gameDirectory, screenshot + ".png", game.getMainRenderTarget(),
+                    message -> System.out.println("FLOW_SCREENSHOT " + message.getString()));
+            screenshot = null;
+        }
         if (event.phase == TickEvent.Phase.END && movingCow) {
             var game = Minecraft.getInstance();
             var camera = game.gameRenderer.getMainCamera();
@@ -230,10 +238,7 @@ public final class Replay {
                 String[] arguments = command.split(" ");
                 org.lwjgl.glfw.GLFW.glfwSetWindowSize(game.getWindow().getWindow(), Integer.parseInt(arguments[1]), Integer.parseInt(arguments[2]));
             } else if (command.startsWith("screenshot ")) {
-                String name = command.substring(11);
-                Recorder.arm("any" + name, game.getWindow().getWidth(), game.getWindow().getHeight());
-                net.minecraft.client.Screenshot.grab(game.gameDirectory, name + ".png", game.getMainRenderTarget(),
-                        message -> System.out.println("FLOW_SCREENSHOT " + message.getString()));
+                screenshot = command.substring(11);
             } else if (command.startsWith("dump ")) {
                 Recorder.arm(command.substring(5), game.getWindow().getWidth(), game.getWindow().getHeight());
             } else if (command.equals("quit")) {

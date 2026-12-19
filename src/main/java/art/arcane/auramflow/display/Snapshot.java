@@ -14,6 +14,9 @@ final class Snapshot {
     int fps;
     Settings settings;
     PostSource post;
+    final float[] effects = new float[10];
+    PostSource noiseRevision;
+    int noise;
     long interval;
     boolean paused;
     View view;
@@ -100,6 +103,29 @@ final class Snapshot {
     }
 
     private void copyTexture(int input, int output) {
+        copyTexture(input, output, width, height);
+    }
+
+    void copyNoise(int input) {
+        int columns = glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH);
+        int rows = glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT);
+        if (columns < 1 || rows < 1) throw new IllegalStateException("Missing Bliss noise texture");
+        int unpack = glGetInteger(GL_PIXEL_UNPACK_BUFFER_BINDING);
+        try {
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+            glDeleteTextures(noise);
+            noise = allocate(false, columns, rows);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+            copyTexture(input, noise, columns, rows);
+            noiseRevision = post;
+        } finally {
+            glBindTexture(GL_TEXTURE_2D, input);
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpack);
+        }
+    }
+
+    private void copyTexture(int input, int output, int width, int height) {
         int read = glGetInteger(GL_READ_FRAMEBUFFER_BINDING);
         int bound = glGetInteger(GL_TEXTURE_BINDING_2D);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, reader);
@@ -172,6 +198,9 @@ final class Snapshot {
         transition.close();
         glDeleteTextures(world);
         glDeleteTextures(backdrop);
+        glDeleteTextures(noise);
+        noise = 0;
+        noiseRevision = null;
         glDeleteTextures(composite);
         glDeleteTextures(surface);
         glDeleteFramebuffers(reader);

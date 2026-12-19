@@ -1,0 +1,27 @@
+focus
+sweep 20 0 0
+open
+enabled=false
+apply
+close
+after server tp @p 0.5 201 -5.5
+wait 1
+dump spanabfxwet
+after server tp @p 0.5 201 -2.5
+wait 0.45
+dump spanabfxexit
+after server damage @p 16
+wait 0.3
+dump spanabfxdamage
+wait 2
+dump spanabfxhurt
+open
+enabled=true
+apply
+close
+pan 20 18 -10
+wait 1
+dump spanabfxmixed
+wait 1
+sweep 0 0 0
+blur

@@ -304,15 +304,15 @@ public final class Display {
         if (active != null && active.view != null) active.capture(Minecraft.getInstance().getMainRenderTarget(), partial);
     }
 
-    public static void clean(PostSource post, int texture, int columns, int rows) {
+    public static void clean(PostSource post, int texture, int columns, int rows, CameraEffects effects, float time) {
         if (active == null || active.view == null || active.surface == 0 || active.failed) return;
         var main = Minecraft.getInstance().getMainRenderTarget();
         if (columns != main.viewWidth || rows != main.viewHeight) return;
         active.post = post;
-        active.prepare(main, texture);
+        active.prepare(main, texture, effects, time);
     }
 
-    private void prepare(RenderTarget targetBuffer, int scene) {
+    private void prepare(RenderTarget targetBuffer, int scene, CameraEffects effects, float time) {
         if (failed || !generate && post == null) return;
         if (presenter != null && presenter.failed) {
             failed = true;
@@ -343,6 +343,7 @@ public final class Display {
             try {
                 frame.begin(targetBuffer, view, Settings.current(), target, surface, pipeline, sequence + 1,
                         post, scene, Minecraft.getInstance().isPaused());
+                if (effects != null) effects.capture(frame, time);
             }
             finally { if (captureTimer != null) captureTimer.end(); }
             frame.captureCpu = System.nanoTime() - start;
@@ -352,7 +353,7 @@ public final class Display {
     }
 
     private void capture(RenderTarget targetBuffer, float partial) {
-        if (post == null || !post.clean()) prepare(targetBuffer, 0);
+        if (post == null || !post.clean()) prepare(targetBuffer, 0, null, 0);
         if (failed) return;
         try {
             if (!generate) {

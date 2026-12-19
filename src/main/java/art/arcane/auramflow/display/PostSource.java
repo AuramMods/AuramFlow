@@ -11,6 +11,7 @@ public record PostSource(String fragment, boolean aether, boolean clean, String 
         if (fragment == null || fragment.isBlank()) return null;
         boolean aether = grade.contains("auramPresentationAether");
         boolean clean = grade.contains("auramInputCleanV1");
+        if (clean && grade.contains("auramGradeV1")) fragment = "#define FLOW_GRADE 1\n" + fragment;
         return new PostSource(fragment, aether, clean, (clean ? "clean1-" : "v1-")
                 + Integer.toHexString(fragment.hashCode()) + (aether ? "-aether" : ""));
     }

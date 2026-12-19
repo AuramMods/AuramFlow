@@ -2,6 +2,7 @@ package art.arcane.auramflow.mixin;
 
 import art.arcane.auramflow.AuramFlow;
 import art.arcane.auramflow.display.Display;
+import art.arcane.auramflow.display.CameraEffects;
 import art.arcane.auramflow.display.PostSource;
 import com.google.common.collect.ImmutableSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
@@ -16,6 +17,7 @@ import net.irisshaders.iris.shadows.ShadowRenderTargets;
 import net.irisshaders.iris.shadows.ShadowRenderer;
 import net.irisshaders.iris.targets.RenderTargets;
 import net.irisshaders.iris.uniforms.FrameUpdateNotifier;
+import net.irisshaders.iris.uniforms.SystemTimeUniforms;
 import net.irisshaders.iris.uniforms.custom.CustomUniforms;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.At;
@@ -34,6 +36,7 @@ abstract class FinalPassMixin {
     @Unique private boolean auramflow$alternate;
     @Unique private boolean auramflow$gradedAlt;
     @Unique private PostSource auramflow$post;
+    @Unique private final CameraEffects auramflow$effects = new CameraEffects();
 
     @Inject(method = "<init>", at = @At("RETURN"))
     private void auramflow$resolve(WorldRenderingPipeline pipeline, ProgramSet pack, RenderTargets targets, TextureAccess noise,
@@ -68,7 +71,7 @@ abstract class FinalPassMixin {
         if (clean) {
             var scene = renderTargets.get(7);
             Display.clean(auramflow$post, auramflow$gradedAlt ? scene.getMainTexture() : scene.getAltTexture(),
-                    scene.getWidth(), scene.getHeight());
+                    scene.getWidth(), scene.getHeight(), auramflow$effects, SystemTimeUniforms.TIMER.getFrameTimeCounter());
         }
     }
 }
