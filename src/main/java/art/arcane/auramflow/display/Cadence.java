@@ -6,15 +6,26 @@ final class Cadence {
     private long period;
     private long deadline;
     private boolean fasterNative;
-    private long cost, misses, lastStart;
-    private boolean pacedSwap;
+    private long cost, misses;
+    private long swapLead, lastSwap, lastReturn;
 
     long deadline() { return deadline; }
     long period() { return period; }
     long misses() { return misses; }
-    long lead() { return Math.min(period * 2 / 3, cost); }
+
+    long lead() {
+        if (fasterNative) return 0;
+        long draw = Math.min(period * 2 / 3, cost);
+        return Math.min(period, draw + Math.max(0, deadline - submitAt(deadline)));
+    }
+
     long wake() { return deadline - lead(); }
-    boolean pacedSwap() { return pacedSwap; }
+
+    long submitAt(long target) {
+        if (fasterNative || swapLead == 0) return target;
+        long earliest = Math.max(lastSwap + period * 2 / 3, lastReturn + period / 3);
+        return Math.max(target - swapLead, earliest);
+    }
 
     long target(long now, boolean fresh) {
         return deadline == 0 || fresh && fasterNative || now > deadline + period / 2 ? now : deadline;
@@ -29,8 +40,7 @@ final class Cadence {
         if (nextPeriod != period) {
             period = nextPeriod;
             deadline = 0;
-            lastStart = cost = 0;
-            pacedSwap = false;
+            lastReturn = lastSwap = cost = swapLead = 0;
             fasterNative = false;
         }
     }
@@ -47,14 +57,20 @@ final class Cadence {
     }
 
     void completed(long target, long start, long swap, long end, long work, boolean vsync) {
-        if (lastStart != 0 && start - lastStart < STALL && end > deadline + period / 2)
+        if (lastReturn != 0 && start - lastReturn < STALL && end > deadline + period / 2)
             misses += (end - deadline + period / 2) / period;
-        lastStart = start;
         long estimate = Math.min(period, work);
         cost += (estimate - cost) / (estimate > cost ? 3 : 16);
-        pacedSwap = vsync && end - swap > period / 3;
+        long blocked = end - swap;
+        boolean pacing = vsync && blocked > period / 3;
+        if (!vsync) swapLead = 0;
+        else if (pacing) swapLead = Math.min(period * 2 / 3, swapLead + blocked);
+        else swapLead = Math.max(0, swapLead - period / 8);
         long next = target + period;
-        if (pacedSwap && Math.abs(end - target) < period / 2) next += (end - target) / 4;
+        if (pacing && Math.abs(end - lastReturn - period) < period / 4)
+            next += (end - target) / 4;
         deadline = Math.max(next, Math.max(end + period / 2, start + period * 3 / 4));
+        lastSwap = swap;
+        lastReturn = end;
     }
 }

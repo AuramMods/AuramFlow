@@ -1,0 +1,31 @@
+focus
+vsync true
+cap 60
+fov 85
+sweep 0 0.75 -30
+wait 5
+open
+target=240
+export=true
+apply
+close
+pan 0 45 -30
+wait 9
+pan 0 90 -66
+dump spanrefresh
+vsync false
+open
+export=true
+apply
+close
+pan 0 45 -30
+wait 9
+vsync true
+open
+export=true
+apply
+close
+pan 0 45 -30 0.08
+wait 9
+sweep 0 0 0
+blur

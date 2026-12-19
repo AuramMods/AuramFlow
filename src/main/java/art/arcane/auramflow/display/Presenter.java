@@ -199,10 +199,11 @@ final class Presenter implements Runnable {
                 : normal && changed ? FrameMeter.Kind.GENERATED : FrameMeter.Kind.REPEAT;
         output.renderStart = current.renderStart;
         long finished = System.nanoTime();
-        if (!clock.pacedSwap() && target > finished) {
+        long submitAt = clock.submitAt(target);
+        if (submitAt > finished) {
             glFlush();
             long remaining;
-            while (!stopping && (remaining = target - System.nanoTime()) > 0) LockSupport.parkNanos(remaining);
+            while (!stopping && (remaining = submitAt - System.nanoTime()) > 0) LockSupport.parkNanos(remaining);
         }
         long swap = System.nanoTime();
         if (stopping || swap - current.submitted >= Cadence.STALL) {

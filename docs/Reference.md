@@ -80,6 +80,25 @@ For an isolated in-game input control, use FlowReplay at 20 real FPS, 120 target
 
 For the [1.0.7 camera and F2 regression](QA-1.0.7.md), use `tools/camera.replay` instead of `tools/compare.replay` in the isolated run below. Replace `spin` in the screenshot check with `slow slow2 slow3 fast fast2 fast3 variable restored`.
 
+## Capped rendering on a high-refresh display
+
+Run `./gradlew test --tests '*CadenceTest'` for the deterministic 60 FPS producer test. Its simulated driver requires the image 350 µs before refresh and adds up to 500 µs of jitter at wake and return. After warmup, every refresh for one second must advance the camera, including 180 intermediate poses at 240 Hz. This tests scheduling, not GPU capacity or physical presentation.
+
+For a game A/B, use the isolated runner below with `--max-fps 60 --size 1920x982`. Before launch, run `sed 's/^wait 57$/wait 90/' tools/landmark.txt > "$out/refresh.txt"` and pass `--lifecycle "$out/refresh.txt"`. For a reduced GLA client omit `--full` and add `--mod "$AURAM_MODS/gla-1.0.1.jar" --mod "$AURAM_MODS/auramphoton-compat-0.1.0-dh333.jar"`. In the second terminal use:
+
+```sh
+python3 tools/replay.py "$out/game" tools/refresh.replay
+python3 tools/evaluate.py "$out/game"
+python3 tools/feedback.py --start 3 "$out/game/minecraft/logs"/auramflow-*.json
+python3 tools/landmark.py "$out/game/minecraft" spanrefresh
+```
+
+Use a 240 Hz display. Compare the last seven seconds of each export in order: VSync pan, unsynced pan, VSync pan with strafe. Exclude the short 90°/s marker capture from timing. Check the pillar moves through source handoffs, not just that swaps increase. Pose age is CPU swap return minus the interpolated view timestamp, not input-to-photon latency. A 60 FPS cap is a ceiling; report actual production alongside the R/G split.
+
+December 19, 2026: the reduced M4 Max / GLA 1.0.1 client was under variable load. For a same-client control, a temporary QA jar alternated the `b0858de` and revised clocks in old/new/new/old order, keeping both updated on each swap. Both runs used VSync for all three pans. Blocks were 1 s and 0.5 s respectively; exclude the first 100 ms and last 10 ms of each block. Across 17.5 s per clock, production averaged 45.6 vs 45.9 FPS. Non-hold submissions went from 145.6 to 149.5 FPS and intervals longer than 6.25 ms fell from 29.8% to 25.4%. Median pose age fell from 44.4 to 40.3 ms, but p95 rose from 79.1 to 82.9 ms. This was a modest improvement under contention, not evidence of sustained 240 Hz scanout.
+
+The final production jar's seven-second VSync pan reached 216.8 FPS (52.3r + 164.5g, 53.3 produced/s), with 4.19/7.37/13.64 ms swap intervals and 29.88/39.47/48.42 ms pose age (p50/95/99). All nine pillar steps advanced across four source handoffs. The VSync strafe under heavier load only reached 105.7 FPS (43.3 produced/s); median swap time alone was 5.43 ms against a 4.17 ms period. In an earlier overloaded pan at 22.7 produced/s, the marker held at an endpoint waiting for the next real view. The presenter does not predict past that endpoint or count those holds as generated frames.
+
 ## Isolated game replay
 
 Use the pack's macOS runner from a terminal in AuramFlow. Set `PACK` to an Auram checkout with pack assets, `LIVE` to the Prism instance root (read-only inputs), `PRISM` to the PrismLauncher data directory, `WORLD` to a **throwaway** ShaderLab template and `JAVA_HOME` to JDK 17. The scripts replace blocks and teleport the test player. Never run them in a personal world. Keep the runner's focus isolation and mute enabled. See the pack's `tools/aurambliss-qa` instructions for setup.

@@ -34,6 +34,16 @@ def report(path, start, end):
           "real submit-to-swap", stats([row['ageUs'] * 1000 for row in actual]),
           "last GPU sample (per swap)", stats([row['lastGpuUs'] * 1000 for row in rows[1:] if row['lastGpuUs'] > 0]))
     print("Swaps:", ", ".join(f"{name} {tier} {target}: {count}" for (name, tier, target), count in paths.most_common()))
+    timed = [(left, row, row['timing']) for left, row in zip(rows, rows[1:])
+             if row.get('timing') and 'sampleNanos' in (row.get('motion') or {})
+             and 'returnNanos' in left and 'returnNanos' in row]
+    if timed:
+        print('Presenter p50/95/99 ms: return to draw',
+              stats([timing['startNanos'] - left['returnNanos'] for left, _, timing in timed]),
+              'draw submission', stats([timing['drawEndNanos'] - timing['startNanos'] for _, _, timing in timed]),
+              'before swap', stats([timing['swapNanos'] - timing['drawEndNanos'] for _, _, timing in timed]),
+              'swap', stats([row['returnNanos'] - timing['swapNanos'] for _, row, timing in timed]),
+              'pose age', stats([row['returnNanos'] - row['motion']['sampleNanos'] for _, row, _ in timed]))
 
 
 if __name__ == "__main__":

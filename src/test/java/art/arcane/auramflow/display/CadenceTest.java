@@ -7,10 +7,104 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.Random;
+
 import static art.arcane.auramflow.display.Cadence.Action.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CadenceTest {
+    @ParameterizedTest @ValueSource(ints = {120, 240, 360})
+    void blockingSwapFillsEveryRefreshBetweenCappedRenders(int hz) {
+        var clock = new Cadence();
+        clock.configure(hz);
+        long period = clock.period();
+        long origin = 1_000_000_000L;
+        long returned = origin;
+        int slots = hz / 60;
+        long gap = slots * period;
+        var trajectory = new Trajectory(50);
+        var jitter = new Random(62);
+        long lastPose = 0;
+        int generated = 0;
+        long render = -1;
+        for (int frame = 0; frame < hz * 2; frame++) {
+            long start = Math.max(returned, clock.wake()) + 80_000 + jitter.nextInt(500_001);
+            long source = (start - origin) / gap;
+            long submitted = origin + source * gap;
+            boolean fresh = source != render;
+            clock.pair(gap);
+            assertEquals(fresh ? REAL : FILL, clock.choose(start, fresh, start - submitted));
+            long target = clock.target(start, fresh);
+            var pose = trajectory.evaluate(view(submitted, source), view(submitted - gap, source - 1),
+                    target, submitted, period, false);
+            long work = fresh ? 950_000 : 600_000;
+            long swap = Math.max(start + 130_000, clock.submitAt(target));
+            long eligible = Math.max(start + work, swap) + 350_000;
+            long end = origin + (eligible - origin + period - 1) / period * period + jitter.nextInt(500_001);
+            clock.completed(target, start, swap, end, work, true);
+            if (frame >= hz) {
+                assertEquals(period, end - returned, 500_000);
+                if (!fresh && pose.rotated()) generated++;
+                assertTrue(end - pose.time() <= gap + period + 500_000);
+                assertEquals(period, pose.time() - lastPose, period / 4);
+            }
+            returned = end;
+            render = source;
+            lastPose = pose.time();
+        }
+        assertEquals(hz - 60, generated);
+    }
+
+    @Test void intermittentSwapWaitsDoNotProduceCatchupBurstsOrUncapFastSwaps() {
+        var clock = new Cadence();
+        clock.configure(240);
+        long period = clock.period();
+        long origin = 1_000_000_000L;
+        long returned = origin;
+        long priorSwap = origin - period;
+        for (int slot = 0; slot < 240; slot++) {
+            long start = Math.max(returned, clock.wake());
+            long target = clock.target(start, false);
+            long swap = Math.max(start + 150_000, clock.submitAt(target));
+            if (slot > 0) assertTrue(swap >= returned + period / 3);
+            long blocked = slot < 120 && slot % 2 == 0 ? period : 100_000;
+            returned = swap + blocked;
+            clock.completed(target, start, swap, returned, 600_000, true);
+            assertTrue(swap >= priorSwap + period * 2 / 3);
+            assertTrue(clock.lead() <= period);
+            assertTrue(clock.deadline() >= returned + period / 2);
+            if (slot > 130) assertEquals(target, swap);
+            priorSwap = swap;
+        }
+        assertEquals(240 * period, clock.deadline() - origin, period);
+    }
+
+    @Test void disablingVsyncRestoresSoftwarePacingEvenIfSwapStillBlocks() {
+        var clock = new Cadence();
+        clock.configure(240);
+        long origin = 1_000_000_000L;
+        long period = clock.period();
+        clock.completed(origin, origin, origin, origin + period, 600_000, true);
+        long target = clock.deadline();
+        long swap = clock.submitAt(target);
+        assertTrue(swap < target);
+        clock.completed(target, clock.wake(), swap, swap + period, 600_000, false);
+        assertEquals(clock.deadline(), clock.submitAt(clock.deadline()));
+        assertTrue(clock.lead() > 0 && clock.lead() <= 600_000);
+    }
+
+    @Test void nativeBypassIgnoresLearnedSwapLead() {
+        var clock = new Cadence();
+        clock.configure(240);
+        long start = 1_000_000_000L;
+        long returned = start + clock.period();
+        clock.completed(start, start, start, returned, 800_000, true);
+        clock.pair(clock.period() / 2);
+        assertEquals(WAIT, clock.choose(returned, false, 0));
+        assertEquals(REAL, clock.choose(returned, true, 0));
+        assertEquals(returned, clock.submitAt(clock.target(returned, true)));
+    }
+
     @ParameterizedTest @ValueSource(ints = {120, 144, 165, 240, 360})
     void unfinishedOffersDoNotDelayFillsOrAccumulateCatchupWork(int hz) {
         var clock = new Cadence();
@@ -29,13 +123,13 @@ class CadenceTest {
         assertEquals(0, clock.misses());
         clock.completed(now, now, now, now + 3 * period, period, true);
         assertEquals(3, clock.misses());
-        assertTrue(clock.pacedSwap());
+        assertTrue(clock.submitAt(clock.deadline()) < clock.deadline());
         assertTrue(clock.deadline() >= now + 3 * period + period / 2);
         assertEquals(IDLE, clock.choose(now + Cadence.STALL, false, Cadence.STALL));
         assertEquals(REAL, clock.choose(now + Cadence.STALL, true, Cadence.STALL));
         clock.configure(hz + 1);
         assertEquals(0, clock.lead());
-        assertFalse(clock.pacedSwap());
+        assertEquals(clock.deadline(), clock.submitAt(clock.deadline()));
     }
 
     @Test void persistentPressureBacksOffThenRecovers() {
