@@ -5,10 +5,12 @@ import art.arcane.auramflow.FrameMeter;
 import art.arcane.auramflow.Settings;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.world.item.Item;
 import org.joml.Matrix4f;
+import org.joml.Vector3d;
 import org.lwjgl.glfw.GLFWErrorCallback;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GLCapabilities;
@@ -26,6 +28,7 @@ public final class Display {
     private int width, height;
     private Presenter presenter;
     private Snapshot writing;
+    private Debris debris = new Debris();
     private GpuTimer captureTimer, compositeTimer;
     private View view;
     private long sequence, refreshAt;
@@ -175,6 +178,7 @@ public final class Display {
         if (active == null) return;
         active.reason = "No world";
         active.view = null;
+        active.debris.clear();
         active.surface = active.pipeline = 0;
         if (active.writing != null) {
             active.presenter.discard(active.writing);
@@ -275,6 +279,11 @@ public final class Display {
                 position.x, position.y, position.z, new Matrix4f(projection));
     }
 
+    public static void debris(Object token, double east, double up, double south, double radius, Vector3d rotation) {
+        if (RenderSystem.isOnRenderThread() && active != null && active.view != null && active.writing == null)
+            active.debris.capture(token, east, up, south, radius, rotation);
+    }
+
     public static void world(float partial) {
         if (active != null && active.view != null) active.capture(Minecraft.getInstance().getMainRenderTarget(), partial);
     }
@@ -307,6 +316,9 @@ public final class Display {
             finally { if (captureTimer != null) captureTimer.end(); }
             var game = Minecraft.getInstance();
             var player = game.player;
+            Debris spare = writing.debris;
+            writing.debris = debris;
+            debris = spare;
             writing.tracks.reset(view);
             if (surface != 0 && writing.settings.objects && game.level != null) {
                 writing.tracks.capture(view, game.level.entitiesForRendering(),

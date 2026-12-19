@@ -13,6 +13,8 @@ uniform sampler2D history;
 uniform sampler2D priorSurface;
 uniform sampler2D flow;
 uniform sampler2D drift;
+uniform sampler2D owners, chips;
+uniform bool hasDebris;
 uniform sampler2D under;
 uniform sampler2D over;
 uniform vec4 region;
@@ -238,6 +240,23 @@ vec3 portalSample(vec4 base, vec4 seed, vec2 rotation, vec2 size, vec3 original)
     return texture(world,point).rgb;
 }
 
+vec3 behindChip(vec2 point, vec2 other, vec2 size, bool older) {
+    int side = older ? 1 : 0;
+    vec4 opposite = older ? texture(surface,other) : texture(priorSurface,other);
+    if (inside(other) && scenery(opposite.w) && texture(owners,other)[1 - side] == 0.0)
+        return older ? texture(world,other).rgb : texture(history,other).rgb;
+    const vec2 directions[4] = vec2[4](vec2(1,0),vec2(-1,0),vec2(0,1),vec2(0,-1));
+    for (int reach = 2; reach <= 128; reach *= 2) {
+        for (int index = 0; index < 4; index++) {
+            vec2 probe = point + directions[index] * float(reach) / size;
+            if (!inside(probe) || texture(owners,probe)[side] != 0.0) continue;
+            vec4 field = older ? texture(priorSurface,probe) : texture(surface,probe);
+            if (scenery(field.w)) return older ? texture(history,probe).rgb : texture(world,probe).rgb;
+        }
+    }
+    return older ? texture(history,point).rgb : texture(world,point).rgb;
+}
+
 bool particleSample(vec2 point, vec4 field, vec2 size, out vec3 result) {
     vec4 path = texture(drift,point);
     if (path.w == 0.0 || field.w == 0.0 || (field.w > 3.0 && field.w != path.w) || field.z < path.z * .85) return false;
@@ -281,6 +300,13 @@ void main() {
         return;
     }
     vec2 projected = uv + rotation;
+    if (hasDebris && !locked(base.w)) {
+        vec4 chip = texture(chips,uv);
+        if (chip.a > 0.0) {
+            color = vec4(compose(size,chip.rgb,original,finalPixel),1.0);
+            return;
+        }
+    }
     vec2 sampleUV = projected;
     vec4 field = base;
     bool mapped = false;
@@ -295,7 +321,9 @@ void main() {
         if (distanceThen > 0.0 && (distanceNow == 0.0 || distanceThen < distanceNow * .98)
                 && scenery(currentField.w) && !handEdge(priorSurface,olderPoint)) {
             if (olderField.w == 2.0) olderPoint = skySample(priorSurface,olderPoint,size);
-            color = vec4(compose(size,texture(history,olderPoint).rgb,original,finalPixel),1.0);
+            vec3 past = hasDebris && texture(owners,olderPoint).g > 0.0
+                    ? behindChip(olderPoint,currentPoint,size,true) : texture(history,olderPoint).rgb;
+            color = vec4(compose(size,past,original,finalPixel),1.0);
             return;
         }
         if (distanceNow > 0.0) {
@@ -313,6 +341,11 @@ void main() {
                 return;
             }
         }
+    }
+    if (hasDebris && inside(sampleUV) && !locked(base.w) && texture(owners,sampleUV).r > 0.0) {
+        vec2 other = timing.x == 0.0 ? priorPoint(sampleUV) : sampleUV + texture(surface,sampleUV).xy;
+        color = vec4(compose(size,behindChip(sampleUV,other,size,false),original,finalPixel),1.0);
+        return;
     }
     float border = coverage(position);
     const float overlap = .14;

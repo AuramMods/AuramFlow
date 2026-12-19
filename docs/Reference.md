@@ -24,6 +24,16 @@ The CPU fixture evaluates a fixed perspective, camera and analytic materials at 
 
 Before scoring scenes, `quick` and `full` check both the full and light shaders. A two-axis gradient turns 10° left and right with 3° of opposing pitch and no other view to fill the edges. The center must move without a discontinuity. A second fixture labels the two real views with different colors and a coordinate ramp. At ±6° and ±78° it checks the projected sample, recovery of exposed pixels and continuity across the overlap, including skipped source IDs. Neither test measures reconstruction of unseen content.
 
+### Block debris
+
+`direct quick` and `direct full` check two independently rotating cubes that change size or cross in depth over a 66.7 ms gap. The CPU raycasts five withheld poses. The real inputs include a one-pixel color fringe outside the depth silhouette. The test counts missing and extra fragment pixels, including wrong identities, and checks that the foreground fence and HUD stripe stay visible. It runs with a fixed camera and with a 12° turn plus strafe, on both full and light paths. `timing` measures the display pass with the pair already prepared.
+
+At 640×360 on an M4 Max, the stationary test found all 2,297 expected pixels with 19 extra, down from 547 extra without fringe cleanup. The moving test found all 2,438 with eight extra. Neither path covered the fence or HUD. These numbers describe silhouettes, not texture accuracy.
+
+For the [isolated game replay](#isolated-game-replay), use `tools/debris.txt` for the lifecycle and `tools/debris.replay` for the controller. `debris span20 330` calls Minecraft's destroy effect with red concrete three blocks ahead, then arms ten pre-swap captures after 330 ms. The optional `crack` argument uses the targeted block instead. The fixture faces a white wall for breaking, then turns around to dig at a red block. It needs Fancy Block Particles and the AuramBliss surface export. Particle trajectories are random.
+
+At 854×480, compare consecutive images **with the same source ID** in `spanidle`, `spanidle2`, `span20` and `spanlast` against `spanoff` (object motion disabled). Inspect `spanpan` for trails and `spandig*` for individual chips. Use `python3 tools/scene.py "$out/game/minecraft" span20 --crop 300 125 540 340` to count changing pixels, then repeat with `spanoff --held` and the same crop. Exclude the first burst while the world settles. Check the images as well: a changing pixel count alone cannot distinguish movement from a duplicate silhouette.
+
 ### Close terrain
 
 `quick` and `full` also orbit a one-block cube on striped ground and a trunk with overlapping branches against sky. The camera translates on three axes and turns 14° in 66.7 ms. The CPU intersects rays with boxes for both input views and five withheld poses. Only the real pair goes to the shader. This isolates geometry at 15 real FPS from the latency scheduler, TAA, motion blur and other game effects. Run both directions at widths 320, 640 and 1280. `block.rgba` and `tree.rgba` contain bottom-up RGBA8 pairs in order: full, light, bare (no prepared motion field), then forward and reverse, then phases 1/6 through 5/6, each synthesized image followed by its reference.

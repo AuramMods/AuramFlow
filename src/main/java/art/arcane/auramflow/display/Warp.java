@@ -18,11 +18,17 @@ final class Warp implements AutoCloseable {
     private final int region, pose, animation;
     private Refinement refinement;
     private HandMotion hands;
+    private DebrisRenderer debris;
+    private final int hasDebris;
+    private long debrisId = -1;
     private long fieldId = -1, sceneId = -1;
     private boolean light;
 
     Warp() {
         program = link("warp.vert", "warp.frag");
+        glUniform1i(glGetUniformLocation(program, "owners"), 10);
+        glUniform1i(glGetUniformLocation(program, "chips"), 11);
+        hasDebris = glGetUniformLocation(program, "hasDebris");
         glUniform1i(glGetUniformLocation(program, "columns"), 8);
         glUniform1i(glGetUniformLocation(program, "drift"), 9);
         glUniform1i(glGetUniformLocation(program, "flow"), 5);
@@ -92,12 +98,16 @@ final class Warp implements AutoCloseable {
         if (source.id == fieldId || !stationary && !match) return;
         if (refinement == null) refinement = new Refinement();
         bind(source, before);
+        if (match && !source.debris.empty() && !before.debris.empty()) {
+            if (debris == null) debris = new DebrisRenderer();
+            if (debris.prepare(source, before, stationary)) debrisId = source.id;
+        }
         if (refinement.search(source, before, stationary, match, light)) fieldId = source.id;
         if (stationary) sceneId = source.id;
     }
 
-    boolean scanReady() { return refinement.ready(); }
-    boolean sceneChanged() { return refinement.changed(); }
+    boolean scanReady() { return refinement.ready() && (sceneId != debrisId || debris.ready()); }
+    boolean sceneChanged() { return refinement.changed() || sceneId == debrisId && debris.changed(); }
 
     private void bind(Snapshot source, Snapshot before) {
         glBindVertexArray(array);
@@ -157,6 +167,8 @@ final class Warp implements AutoCloseable {
                 ? fraction : 0;
         var reprojection = source.view.sourceFromTarget(turn);
         bind(source, before);
+        boolean fragments = worldMotion && fraction < 0 && source.id == debrisId && options.debug == Settings.Debug.NORMAL;
+        if (fragments) debris.draw(source.view, turn, fraction);
         int groups = worldMotion ? source.handGroups(before) : 0;
         glActiveTexture(GL_TEXTURE8);
         if (groups != 0) {
@@ -165,6 +177,7 @@ final class Warp implements AutoCloseable {
         } else glBindTexture(GL_TEXTURE_2D, source.world);
         glViewport(0, 0, source.width, source.height);
         glUseProgram(program);
+        glUniform1i(hasDebris, fragments ? 1 : 0);
         layer(source, before, fraction, turn);
         boolean refine = fieldId == source.id && (worldMotion || options.debug == Settings.Debug.OBJECTS);
         glActiveTexture(GL_TEXTURE9);
@@ -192,6 +205,7 @@ final class Warp implements AutoCloseable {
     }
 
     @Override public void close() {
+        if (debris != null) debris.close();
         if (hands != null) hands.close();
         if (refinement != null) refinement.close();
         glUseProgram(0);

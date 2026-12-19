@@ -6,6 +6,6 @@
   "refmap": "auramflow.refmap.json",
   "client": ["WindowMixin", "ClientModLoaderMixin", "ForgeLoadingOverlayMixin",
     "BlitMixin", "WorldMixin", "FlipMixin", "ScreenshotMixin", "MinimapMixin", "MacrosMixin", "FinalPassMixin",
-    "MapLayerMixin", "MenuLayerMixin", "BookPose", "BookLayerMixin"],
+    "MapLayerMixin", "MenuLayerMixin", "BookPose", "BookLayerMixin", "TerrainParticleMixin"],
   "injectors": { "defaultRequire": 1 }
 }

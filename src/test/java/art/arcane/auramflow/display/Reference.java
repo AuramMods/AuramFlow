@@ -4,6 +4,7 @@ import art.arcane.auramflow.Settings;
 import org.joml.Intersectionf;
 import org.joml.Matrix4f;
 import org.joml.Vector2f;
+import org.joml.Vector3d;
 import org.joml.Vector3f;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
@@ -70,6 +71,7 @@ public final class Reference {
                 suite.checkTurnEdges();
                 suite.checkPairCoverage();
             }
+            if (suite.timing || suite.settings.objects) suite.checkDebris();
             boolean block = suite.checkOrbit(false);
             boolean tree = suite.checkOrbit(true);
             if (!block || !tree) throw new AssertionError("Orbit visibility: block=" + block + ", tree=" + tree);
@@ -360,6 +362,110 @@ public final class Reference {
             }
         }
         overlay.put(0, image, 0, image.capacity());
+    }
+
+    private record Chip(Object token, Vector3f center, float radius, Vector3d rotation, int color) {}
+
+    private void debrisScene(Snapshot frame, float step, boolean pan, Object[] tokens) {
+        float yaw = pan ? 12 * step - 6 : 0;
+        float east = pan ? .32f * step : 0;
+        var camera = new View(START + Math.round(step * 66_666_667), 1, yaw, 0, yaw, 0, east, 0, 0, projection);
+        var facing = new Matrix4f().rotateY((float)Math.toRadians(-yaw - 180));
+        var chips = new Chip[]{
+                new Chip(tokens[0], new Vector3f(.78f - 1.6f * step - east, -.24f + .5f * step, 2.8f + step * .25f),
+                        .18f - step * .04f, new Vector3d(-25 * step, 48 * step, -36 * step), 0xe04020ff),
+                new Chip(tokens[1], new Vector3f(-1.1f + 2 * step - east, .25f - .45f * step, 3.7f),
+                        .21f, new Vector3d(0, 335 + 42 * step, 52 * step), 0x30da20ff)
+        };
+        if (frame != null) {
+            frame.view = camera;
+            frame.debris.clear();
+        }
+        var inverse = new Matrix4f[chips.length];
+        var origin = new Vector3f[chips.length];
+        for (int index = 0; index < chips.length; index++) {
+            var chip = chips[index];
+            var center = chip.center;
+            if (frame != null) frame.debris.capture(chip.token, center.x, center.y, center.z, chip.radius, chip.rotation);
+            inverse[index] = new Matrix4f().rotateX((float)Math.toRadians(-chip.rotation.x))
+                    .rotateZ((float)Math.toRadians(-chip.rotation.z))
+                    .rotateY((float)Math.toRadians(-chip.rotation.y)).scale(1, 1, -1);
+            origin[index] = inverse[index].transformDirection(new Vector3f(center).negate());
+        }
+        var ray = new Vector3f();
+        var local = new Vector3f();
+        var hit = new Vector2f();
+        var extent = new Vector3f();
+        var low = new Vector3f();
+        for (int row = 0; row < height; row++) {
+            for (int column = 0; column < width; column++) {
+                facing.transformDirection(ray.set(((column + .5f) * 2 / width - 1) / projection.m00(),
+                        ((row + .5f) * 2 / height - 1) / projection.m11(), -1));
+                boolean fence = !pan && Math.abs(column - width / 2) <= width / 180;
+                float depth = fence ? 2 : 10;
+                int ink = fence ? 0x2040e0ff : 0x343434ff;
+                for (int index = 0; index < chips.length; index++) {
+                    var chip = chips[index];
+                    inverse[index].transformDirection(ray, local);
+                    extent.set(chip.radius);
+                    if (Intersectionf.intersectRayAab(origin[index], local, extent.negate(low), extent, hit) && hit.x < depth) {
+                        depth = hit.x;
+                        ink = chip.color;
+                    }
+                }
+                int pixel = (row * width + column) * 4;
+                if (frame != null && depth == 10 && column > 0 && motion.get(pixel - 2) > 2 && motion.get(pixel - 2) < 5)
+                    ink = 0xb04030ff;
+                image.putInt(pixel, ink);
+                overlay.putInt(pixel, row == height / 2 ? 0xffffffff : ink);
+                motion.put(pixel, 0).put(pixel + 1, 0).put(pixel + 2, depth).put(pixel + 3, 1);
+            }
+        }
+        if (frame != null) upload(frame);
+    }
+
+    private void checkDebris() {
+        var before = frame();
+        var current = frame();
+        var tokens = new Object[]{new Object(), new Object()};
+        try (var warp = new Warp()) {
+            for (boolean light : new boolean[]{false, true}) for (boolean pan : new boolean[]{false, true}) {
+                warp.light(light);
+                before.id = current.id + 1;
+                current.id = before.id + 1;
+                debrisScene(before, 0, pan, tokens);
+                debrisScene(current, 1, pan, tokens);
+                if (pan) warp.prepare(current, before);
+                else warp.scan(current, before);
+                if (timing) {
+                    timeDraw("Debris light=" + light, warp, current, before, current.view.turn(before.view, -.5f));
+                    continue;
+                }
+                int expected = 0, missing = 0, extra = 0, blocked = 0;
+                for (int slot = 1; slot < 6; slot++) {
+                    float step = slot / 6f, fraction = step - 1;
+                    warp.draw(current, before, fraction, true, current.view.turn(before.view, fraction));
+                    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                    debrisScene(null, step, pan, tokens);
+                    for (int index = 0; index < pixels.capacity(); index += 4) {
+                        int ink = overlay.getInt(index);
+                        if (ink == 0xffffffff || ink == 0x2040e0ff) {
+                            if (unsigned(index + 2) < 180) blocked++;
+                            continue;
+                        }
+                        int actual = unsigned(index) > 150 ? 1 : unsigned(index + 1) > 150 ? 2 : 0;
+                        int truth = ink == 0xe04020ff ? 1 : ink == 0x30da20ff ? 2 : 0;
+                        if (truth != 0) expected++;
+                        if (actual != truth && truth != 0) missing++;
+                        if (actual != truth && actual != 0) extra++;
+                    }
+                }
+                System.out.printf("Debris light=%s pan=%s expected=%d missing=%d extra=%d blocked=%d%n",
+                        light, pan, expected, missing, extra, blocked);
+                if (expected == 0 || missing > expected * .1 || extra > expected * .08 || blocked != 0
+                        || !pan && (!warp.scanReady() || !warp.sceneChanged())) throw new AssertionError("Block debris motion");
+            }
+        } finally { before.close(); current.close(); }
     }
 
     private boolean checkOrbit(boolean tree) throws IOException {

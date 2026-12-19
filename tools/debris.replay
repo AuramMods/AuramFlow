@@ -1,0 +1,50 @@
+focus
+vsync true
+fov 85
+sweep 15 0 0
+wait 10
+debris spanwarm 200
+wait 2
+debris spanstart 125
+wait 2
+debris spanidle 310
+wait 2
+debris spanidle2 400
+wait 2
+pan 20 35 -13
+debris spanpan 245
+sweep 20 0 0
+wait 2
+debris span20 330
+wait 2
+open
+objects=false
+apply
+close
+wait 1
+debris spanoff 330
+wait 2
+open
+objects=true
+debug=MATERIAL
+apply
+close
+wait 1
+debris spanclass 230
+wait 1
+open
+debug=NORMAL
+apply
+close
+wait 1
+debris spanlast 330
+wait 2
+sweep 20 0 180
+wait 2
+debris spandig 165 crack
+wait 2
+debris spandig2 250 crack
+wait 2
+debris spandig3 325 crack
+wait 2
+blur

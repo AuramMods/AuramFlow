@@ -157,6 +157,21 @@ public final class Replay {
                 game.player.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
                 capture = arguments[1];
                 animateAt = System.nanoTime() + (arguments.length > 2 ? Long.parseLong(arguments[2]) : 55) * 1_000_000L;
+            } else if (command.startsWith("debris ")) {
+                String[] arguments = command.split(" ");
+                if (arguments.length > 3 && arguments[3].equals("crack")) {
+                    if (!(game.hitResult instanceof net.minecraft.world.phys.BlockHitResult hit)
+                            || hit.getType() != net.minecraft.world.phys.HitResult.Type.BLOCK)
+                        throw new IllegalStateException("Aim at a block before testing digging");
+                    game.particleEngine.crack(hit.getBlockPos(), hit.getDirection());
+                } else {
+                    var camera = game.gameRenderer.getMainCamera();
+                    var point = camera.getPosition().add(game.player.getLookAngle().scale(3));
+                    game.particleEngine.destroy(net.minecraft.core.BlockPos.containing(point),
+                            net.minecraft.world.level.block.Blocks.RED_CONCRETE.defaultBlockState());
+                }
+                capture = arguments[1];
+                animateAt = System.nanoTime() + Long.parseLong(arguments[2]) * 1_000_000L;
             } else if (command.startsWith("freeze ")) {
                 Recorder.freeze(Boolean.parseBoolean(command.substring(7)));
             } else if (command.startsWith("cow ")) {
@@ -221,8 +236,9 @@ public final class Replay {
                 var pages = (List<OptionPage>)field.get(game.screen);
                 var options = pages.stream().filter(item -> item.getId().getModId().equals("auramflow"))
                         .flatMap(page -> page.getOptions().stream()).toList();
-                boolean single = options.size() == 1 && options.get(0).getId().getPath().equals("enabled");
-                String edit = single && command.startsWith("native_only=")
+                boolean compact = options.stream().anyMatch(option -> option.getId().getPath().equals("enabled"))
+                        && options.stream().noneMatch(option -> option.getId().getPath().equals("native_only"));
+                String edit = compact && command.startsWith("native_only=")
                         ? "enabled=" + !Boolean.parseBoolean(command.substring(12)) : command;
                 boolean matched = command.equals("list");
                 for (Option option : options) {
@@ -237,7 +253,7 @@ public final class Replay {
                     }
                     System.out.println("FLOW_OPTION " + key + "=" + option.getValue() + " dirty=" + option.hasChanged());
                 }
-                if (!matched && single) experiments.stage(command);
+                if (!matched && compact) experiments.stage(command);
                 else if (!matched) throw new IllegalArgumentException("No option: " + command);
             }
             var meter = art.arcane.auramflow.FrameMeter.INSTANCE;
