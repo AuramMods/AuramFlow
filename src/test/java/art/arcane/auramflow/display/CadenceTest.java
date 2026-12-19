@@ -1,6 +1,7 @@
 package art.arcane.auramflow.display;
 
 import art.arcane.auramflow.FrameMeter;
+import art.arcane.auramflow.Settings;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -110,7 +111,7 @@ class CadenceTest {
     void steadyRotationStaysBetweenReadySourcesAcrossJitterAndWrap(int refresh) {
         long period = Math.round(1e9 / refresh);
         for (float rate : new float[]{.01f, 1f, -1f}) {
-            var path = new Trajectory();
+            var path = new Trajectory(150);
             long start = 1_000_000_000L;
             View prior = view(start - 50_000_000L, 176 - rate * 50);
             View current = view(start, 176);
@@ -137,7 +138,7 @@ class CadenceTest {
 
     @ParameterizedTest @ValueSource(ints = {720, 960, 1440, 2160})
     void landmarkCrossesRealPairBoundaryWithoutTravelClamp(int height) {
-        var path = new Trajectory();
+        var path = new Trajectory(50);
         var before = view(950_000_000, -50);
         var first = view(1_000_000_000, 0);
         var second = view(1_050_000_000, 50);
@@ -198,7 +199,7 @@ class CadenceTest {
 
     @ParameterizedTest @ValueSource(ints = {120, 360})
     void flickAndReversalNeverRunAheadOrSnapBack(int refresh) {
-        var path = new Trajectory();
+        var path = new Trajectory(50);
         long period = Math.round(1e9 / refresh);
         var prior = view(1_000_000_000L, 175);
         path.evaluate(prior, prior, prior.time(), prior.time(), period, true);
@@ -218,7 +219,7 @@ class CadenceTest {
     }
 
     @Test void stalledFlickPlaysAcrossTheUsualIntervalWithoutAJumpWhenRenderingResumes() {
-        var path = new Trajectory();
+        var path = new Trajectory(50);
         long period = 10_000_000;
         var before = view(950_000_000, -8);
         var first = view(1_000_000_000, -8);
@@ -237,8 +238,49 @@ class CadenceTest {
         assertEquals(flick.time() + period, pose.time());
     }
 
+    @ParameterizedTest @ValueSource(ints = {0, 15, 33, 50, 100})
+    void slowFramesFinishWithinTheSubmittedBudgetEvenAfterQueueDelay(int limit) {
+        var prior = view(1_000_000_000, 0);
+        var current = view(prior.time() + 66_666_667, 60);
+        long submitted = current.time() + 61_000_000;
+        for (int waiting : new int[]{0, 13, 51}) {
+            var path = new Trajectory(limit);
+            long previous = prior.time();
+            for (int slot = 0; slot < 15; slot++) {
+                long age = waiting * 1_000_000L + Math.round(slot * 1e9 / 120);
+                var sample = path.evaluate(current, prior, submitted + age, submitted, 8_333_333, false);
+                assertTrue(sample.time() >= previous && sample.time() <= current.time());
+                if (age >= limit * 1_000_000L) assertEquals(0, sample.phase());
+                if (limit == 50) assertEquals(Math.min(60, 60 * age / 50e6), current.yaw() + sample.turn().yaw(), .001);
+                previous = sample.time();
+            }
+        }
+    }
+
+    @Test void newRenderDoesNotWaitBehindAnUnfinishedTurnBeyondItsBudget() {
+        var current = new Snapshot();
+        var next = new Snapshot();
+        current.settings = next.settings = new Settings();
+        current.id = 1;
+        next.id = 2;
+        current.view = view(1_000_000_000, 40);
+        current.submitted = current.view.time() + 50_000_000L;
+        next.view = view(current.view.time() + 30_000_000L, 60);
+        next.submitted = current.submitted + 10_000_000L;
+        var path = new Trajectory(current.settings.maxLatencyMs);
+        path.evaluate(current.view, view(950_000_000, 0), current.submitted, current.submitted, 8_000_000, false);
+        assertFalse(path.takeNext(current, next, next.submitted, 8_000_000));
+        long deadline = next.submitted + 20_000_000;
+        assertTrue(path.takeNext(current, next, deadline, 8_000_000));
+        var first = path.evaluate(next.view, current.view, deadline, next.submitted, 8_000_000, false);
+        assertEquals(current.view.time(), first.time());
+        assertEquals(0, path.evaluate(next.view, current.view, deadline + 30_000_000, next.submitted, 8_000_000, false).phase());
+        next.settings = new Settings(true, 0);
+        assertTrue(path.takeNext(current, next, next.submitted, 8_000_000));
+    }
+
     @Test void lateSourceHoldsTheEndpointWithoutTurningPastIt() {
-        var path = new Trajectory();
+        var path = new Trajectory(50);
         var prior = view(1_000_000_000, 0);
         var current = view(1_050_000_000, 50);
         long ready = current.time() + 12_000_000;
@@ -275,7 +317,7 @@ class CadenceTest {
         var first = view(1_000_000_000, 0);
         var second = view(1_050_000_000, 12);
         for (boolean stationary : new boolean[]{true, false}) {
-            var timeline = new Trajectory();
+            var timeline = new Trajectory(50);
             var result = timeline.evaluate(second, first, second.time() + 25_000_000, second.time(), 8_000_000, stationary);
             assertEquals(-.5f, result.phase());
             assertEquals(stationary ? 0 : -6, result.turn().yaw());

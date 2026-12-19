@@ -23,7 +23,8 @@ class SettingsTest {
         assertEquals(6, settings.sampleStep(1920, 1080));
         assertEquals(360, settings.effectiveTarget(360, false));
         settings.write(file);
-        assertEquals("{\"enabled\":true}", Files.readString(file));
+        assertEquals(50, Settings.load(file).maxLatencyMs);
+        assertFalse(Files.readString(file).contains("preset"));
     }
 
     @Test void preservesDisabledAndRealOnlyChoices(@TempDir Path directory) throws IOException {
@@ -36,8 +37,24 @@ class SettingsTest {
             settings.write(file);
             assertFalse(Settings.load(file).enabled);
         }
-        new Settings(true).write(file);
+        new Settings().write(file);
         assertTrue(Settings.load(file).enabled);
+    }
+
+    @Test void latencyRoundTripsIndependentlyOfTheToggle(@TempDir Path directory) throws IOException {
+        Path file = directory.resolve("auramflow.json");
+        Files.writeString(file, "{\"enabled\":false}");
+        assertEquals(50, Settings.load(file).maxLatencyMs);
+        for (int budget : new int[]{0, 23, 50, 150}) {
+            new Settings(false, budget).write(file);
+            var saved = Settings.load(file);
+            assertFalse(saved.enabled);
+            assertEquals(budget, saved.maxLatencyMs);
+        }
+        Files.writeString(file, "{\"maxLatencyMs\":-1}");
+        assertEquals(0, Settings.load(file).maxLatencyMs);
+        Files.writeString(file, "{\"maxLatencyMs\":999}");
+        assertEquals(150, Settings.load(file).maxLatencyMs);
     }
 
     @Test void followsTheMonitorAndScalesMatchingWithResolution() {

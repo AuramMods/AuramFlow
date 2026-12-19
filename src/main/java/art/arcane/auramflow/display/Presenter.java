@@ -28,7 +28,7 @@ final class Presenter implements Runnable {
     private Snapshot checking;
     private long deferred, discarded, waitNanos;
     private long pairGpu, drawGpu, blitGpu;
-    private final Trajectory trajectory = new Trajectory();
+    private Trajectory trajectory;
     private float lastPhase;
     private volatile boolean stopping;
     volatile boolean failed;
@@ -111,9 +111,12 @@ final class Presenter implements Runnable {
     }
 
     private void collect() {
-        if (held != null) return;
         if (checking == null) checking = pending.getAndSet(null);
         if (checking == null || !checking.completed()) return;
+        if (held != null) {
+            FrameMeter.INSTANCE.drop();
+            discard(held);
+        }
         held = checking;
         checking = null;
         clock.configure(held.fps);
@@ -148,6 +151,8 @@ final class Presenter implements Runnable {
         previous = current;
         current = held;
         held = null;
+        if (previous == null || previous.settings.maxLatencyMs != current.settings.maxLatencyMs)
+            trajectory = new Trajectory(current.settings.maxLatencyMs);
         boolean continuous = current.compatible(previous);
         stationary = continuous && (!current.moving(previous, 1) || current.view.idleSway(previous.view, current.height));
         sceneChanged = false;
@@ -156,25 +161,23 @@ final class Presenter implements Runnable {
 
     private void present(long now) {
         long target = clock.target(now, held != null);
-        boolean fresh = held != null && (!held.compatible(current) || trajectory.finished(current.view, target)
-                || held.view.time() - current.view.time() <= clock.period());
+        boolean fresh = held != null && (current == null || trajectory.takeNext(current, held, target, clock.period()));
         if (checking != null) deferred++;
         if (fresh) advance();
         measure(now);
         var settings = current.settings;
-        Snapshot before = current.compatible(previous) ? previous : current;
-        boolean nativeFrame = fresh && (before == current || current.view.time() - before.view.time() <= clock.period());
+        Snapshot before = current.compatible(previous) && settings == previous.settings ? previous : current;
+        long sampled = System.nanoTime();
+        var motion = trajectory.evaluate(current.view, before.view, target, current.submitted, clock.period(), stationary);
+        float phase = motion.phase();
         boolean normal = settings.debug == Settings.Debug.NORMAL;
-        if (fresh && before != current && (!nativeFrame || !normal)) {
+        if (fresh && before != current && (phase != 0 || !normal)) {
             output.reconstruction.begin();
             try {
                 if (scanning) output.warp().scan(current, before);
                 else output.warp().prepare(current, before);
             } finally { output.reconstruction.end(); }
         } else if (fresh) scanning = false;
-        long sampled = System.nanoTime();
-        var motion = trajectory.evaluate(current.view, before.view, target, current.ready, clock.period(), stationary);
-        float phase = motion.phase();
         View.Turn turn = motion.turn();
         if (scanning && output.warp().scanReady()) {
             sceneChanged = output.warp().sceneChanged();

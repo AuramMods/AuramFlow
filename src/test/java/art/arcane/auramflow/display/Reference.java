@@ -417,7 +417,7 @@ public final class Reference {
     }
 
     private void run(String scene, int rate, int refresh, int count) throws IOException {
-        var path = new Trajectory();
+        var path = new Trajectory(settings.maxLatencyMs);
         var before = frame();
         var current = frame();
         long period = Math.round(1e9 / refresh);
