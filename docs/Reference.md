@@ -34,6 +34,24 @@ For the [isolated game replay](#isolated-game-replay), use `tools/debris.txt` fo
 
 At 854×480, compare consecutive images **with the same source ID** in `spanidle`, `spanidle2`, `span20` and `spanlast` against `spanoff` (object motion disabled). Inspect `spanpan` for trails and `spandig*` for individual chips. Use `python3 tools/scene.py "$out/game/minecraft" span20 --crop 300 125 540 340` to count changing pixels, then repeat with `spanoff --held` and the same crop. Exclude the first burst while the world settles. Check the images as well: a changing pixel count alone cannot distinguish movement from a duplicate silhouette.
 
+### Player shadow
+
+`direct quick` and `direct full` strafe across textured ground, then combine a jump, strafe and 12° turn. Each path grades five withheld poses over 66.7 ms, with and without the previous player sample. `wrong` counts missing and extra shaded pixels. `texture` measures mean absolute red-channel error under the expected shadow. `covered` checks the HUD and an unrelated color change outside the footprint. `timing` compares draws after pair preparation, without readback.
+
+The shader compares the two real colors at the same terrain point. For a lighting change near the projected body, it checks whether that change continues ahead of or behind the point along the player's projected travel. These probes choose the blend between the two local colors. They never supply the ground texture. The method assumes a locally level receiver. It skips discontinuous pairs, conflicting depths, grazing light and projected steps over one block.
+
+For the [isolated game replay](#isolated-game-replay), pair `tools/shadow.txt` with `tools/shadow.replay` at 854×480. At fixed yaw and sun angle, the head shadow should stay nearly still on screen while the block outline moves. Inspect `spansouth` for the feet. For the north-facing spans run:
+
+```sh
+python3 tools/shadow.py "$out/game/minecraft" spannorth spannorth2 spanfast spanfast2 spanoff spanoff2 spanrestored spanrestored2
+```
+
+The tool measures the cool shadow on white concrete in a strip across the head. It reports the center range, median width and jumps at real-source changes in 480p pixels. `armRange` measures how far the right edge of the arm and book moves, using the 99th percentile of shaded columns in the lower strip. `spanoff` disables object motion in the replay. Check width as well as drift: two fading silhouettes can have a stable centroid.
+
+In two ten-image AuramBliss captures at the 20 FPS cap, the head jumped 21.38 and 22.15 px at source changes on `7677641`, versus 1.71 and 1.07 px with shadow interpolation. The arm range fell from 25–26 px to 3 px. At the faster 15 FPS strafe, the arm still moved 4–8 px and thin outlines remained around the book and feet. These are pre-swap images, not panel measurements.
+
+At 640×360, both quality tiers reduced incorrect shadow pixels from 7,843 to 0 during the straight strafe and from 12,048 to 2,074 during the jumping turn. At 1280×720 on an M4 Max, enabling the player sample added about 0.04–0.08 ms per draw across the two scenes and tiers (median of three run medians). This excludes pair preparation and compares the same shader with and without a valid player sample.
+
 ### Close terrain
 
 `quick` and `full` also orbit a one-block cube on striped ground and a trunk with overlapping branches against sky. The camera translates on three axes and turns 14° in 66.7 ms. The CPU intersects rays with boxes for both input views and five withheld poses. Only the real pair goes to the shader. This isolates geometry at 15 real FPS from the latency scheduler, TAA, motion blur and other game effects. Run both directions at widths 320, 640 and 1280. `block.rgba` and `tree.rgba` contain bottom-up RGBA8 pairs in order: full, light, bare (no prepared motion field), then forward and reverse, then phases 1/6 through 5/6, each synthesized image followed by its reference.

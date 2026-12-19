@@ -25,6 +25,8 @@ uniform mat4 sourceFromTarget;
 uniform mat4 priorFromSource;
 uniform vec3 sourceOffset;
 uniform vec3 priorOffset;
+uniform vec4 shadowPath, shadowEast, shadowSouth;
+uniform vec3 shadowNow, shadowThen;
 uniform vec4 timing;
 uniform ivec4 policy;
 uniform vec4 protection;
@@ -118,6 +120,47 @@ float terrainHit(sampler2D depths, vec4 clip, vec3 offset, vec2 size, vec4 local
     }
     if (clip.w <= .001 || field.z <= offset.z || !inside(point) || !scenery(field.w)) return 0.0;
     return field.w == 2.0 ? 65000.0 : (field.z - offset.z) / clip.w;
+}
+
+bool inFootprint(vec2 ground) {
+    vec2 axis = shadowPath.xy;
+    vec2 distanceToBody = ground - axis * clamp(dot(ground,axis) / max(.0001,dot(axis,axis)),0.0,1.0);
+    return dot(distanceToBody,distanceToBody) < 1.1 * 1.1;
+}
+
+bool nearShadow(vec2 point, float depth) {
+    vec4 receiver = vec4(vec3(point * 2.0 - 1.0,1.0) * depth,1.0);
+    vec2 ground = vec2(dot(shadowEast,receiver),dot(shadowSouth,receiver));
+    return inFootprint(ground) || inFootprint(ground + shadowPath.zw);
+}
+
+vec3 shadowProbe(vec3 point, vec3 travel) {
+    float depth = point.z + travel.z;
+    return vec3(point.xy + (.5 * travel.xy - (point.xy - .5) * travel.z) / max(.001,depth),depth);
+}
+
+const vec3 luminance = vec3(.299,.587,.114);
+
+float shadowChange(vec3 current, vec3 prior, float amount) {
+    vec3 now = shadowProbe(current, shadowNow * amount);
+    vec3 then = shadowProbe(prior, shadowThen * amount);
+    if (!inside(now.xy) || !inside(then.xy)) return 0.0;
+    vec4 front = texture(surface,now.xy), back = texture(priorSurface,then.xy);
+    if (front.w != 1.0 || back.w != 1.0 || abs(front.z - now.z) > .02 * now.z || abs(back.z - then.z) > .02 * then.z) return 0.0;
+    return dot(texture(history,then.xy).rgb - texture(world,now.xy).rgb,luminance);
+}
+
+vec3 playerShadow(vec3 current, vec3 prior, vec3 lit) {
+    vec3 past = texture(history,prior.xy).rgb;
+    vec3 change = past - lit;
+    float delta = dot(change,luminance);
+    if (abs(delta) < .025 || peak(-sign(delta) * change) > .015) return lit;
+    float phase = -timing.x;
+    float ahead = clamp(shadowChange(current,prior,phase) / delta,0.0,1.0);
+    float behind = clamp(shadowChange(current,prior,phase - 1.0) / delta,0.0,1.0);
+    float support = mix(ahead,behind,phase);
+    float edge = phase * behind / max(.0001,support);
+    return mix(lit,past,mix(phase,edge,smoothstep(.0,.16,support)));
 }
 
 vec2 displacement(vec4 field, vec2 point, vec2 rotation, vec2 size) {
@@ -310,6 +353,7 @@ void main() {
     vec2 sampleUV = projected;
     vec4 field = base;
     bool mapped = false;
+    vec3 shadowPrior = vec3(0);
     if (timing.x != 0.0 && movement.z <= 0.0 && policy.x == 2 && policy.y == 0 && protection.y > 0.0
             && scenery(base.w) && scenery(texture(surface, projected).w)) {
         vec2 currentPoint, olderPoint;
@@ -330,6 +374,11 @@ void main() {
             mapped = true;
             sampleUV = currentField.w == 2.0 ? skySample(surface,currentPoint,size) : currentPoint;
             field = currentField;
+            if (movement.x > 0.0 && timing.x < 0.0 && any(notEqual(shadowPath.zw,vec2(0)))
+                    && currentField.w == 1.0 && olderField.w == 1.0 && currentField.z < 12.0
+                    && abs(distanceThen - distanceNow) < .015 * distanceNow && nearShadow(currentPoint,currentField.z)) {
+                shadowPrior = vec3(olderPoint,olderField.z);
+            }
         } else if (distanceThen == 0.0 && scenery(currentField.w) && scenery(olderField.w)) {
             vec2 sky;
             if (uncoveredSky(surface,position,sourceOffset,sky)) {
@@ -472,6 +521,9 @@ void main() {
         }
     }
     vec3 result = texture(world, sampleUV).rgb;
+    if (shadowPrior.z > 0.0 && dot(residual,residual) == 0.0 && (!hasDebris || texture(owners,shadowPrior.xy).g == 0.0)) {
+        result = playerShadow(vec3(sampleUV,field.z),shadowPrior,result);
+    }
     if (!inside(sampleUV) || (policy.x > 0 && confidence > 0.0 && timing.w > 0.0
             && (protectedEdge(sampleUV) || protectedEdge(uv)))) confidence = 0.0;
     if (movement.y < 0.0 && ((!mapped && timing.x != 0.0) || dot(residual,residual) > 0.0) && movement.z <= 0.0 && policy.x == 2 && field.w > 0.0 && field.w < 8.0) {

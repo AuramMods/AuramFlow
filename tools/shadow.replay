@@ -1,0 +1,37 @@
+focus
+vsync true
+fov 85
+sweep 20 0 0 0.23
+wait 12
+dump spansouth
+wait 1
+dump spansouth2
+sweep 20 0 180 0.23
+wait 2
+dump spannorth
+wait 1
+dump spannorth2
+sweep 15 0 180 0.36
+wait 2
+dump spanfast
+wait 1
+dump spanfast2
+sweep 20 0 180 0.23
+open
+objects=false
+apply
+close
+wait 2
+dump spanoff
+wait 1
+dump spanoff2
+open
+objects=true
+apply
+close
+wait 2
+dump spanrestored
+wait 1
+dump spanrestored2
+sweep 0 0 0
+blur

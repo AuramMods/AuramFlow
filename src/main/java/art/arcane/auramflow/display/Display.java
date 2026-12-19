@@ -34,6 +34,7 @@ public final class Display {
     private long sequence, refreshAt;
     private int refresh, target;
     private int surface, pipeline;
+    private Matrix4f shadowView;
     private boolean failed;
     private String reason;
     private static long renderStart;
@@ -180,6 +181,7 @@ public final class Display {
         active.view = null;
         active.debris.clear();
         active.surface = active.pipeline = 0;
+        active.shadowView = null;
         if (active.writing != null) {
             active.presenter.discard(active.writing);
             active.writing = null;
@@ -236,12 +238,13 @@ public final class Display {
         layer.finish(map ? Layer.Type.MAP : Layer.Type.MENU, glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING));
     }
 
-    public static void surface(int texture, int width, int height, int pipeline) {
+    public static void surface(int texture, int width, int height, int pipeline, Matrix4f shadowView) {
         if (active == null || active.view == null) return;
         var main = Minecraft.getInstance().getMainRenderTarget();
         if (width == main.viewWidth && height == main.viewHeight) {
             active.surface = texture;
             active.pipeline = pipeline;
+            active.shadowView = shadowView;
         }
     }
 
@@ -320,9 +323,14 @@ public final class Display {
             writing.debris = debris;
             debris = spare;
             writing.tracks.reset(view);
+            writing.shadow = null;
             if (surface != 0 && writing.settings.objects && game.level != null) {
-                writing.tracks.capture(view, game.level.entitiesForRendering(),
-                        game.options.getCameraType().isFirstPerson() ? game.getCameraEntity() : null, partial);
+                var subject = game.options.getCameraType().isFirstPerson() ? game.getCameraEntity() : null;
+                writing.tracks.capture(view, game.level.entitiesForRendering(), subject, partial);
+                if (player != null && subject == player && !player.isSpectator() && !player.isInvisible()) {
+                    var feet = player.getPosition(partial);
+                    writing.shadow = PlayerShadow.capture(shadowView, feet.x, feet.y, feet.z, player.getBbHeight());
+                }
             }
             writing.captureCpu = System.nanoTime() - start;
             writing.hands = surface != 0 && writing.settings.hands && player != null && game.getCameraEntity() == player

@@ -13,6 +13,7 @@ final class Warp implements AutoCloseable {
     private final int array;
     private final int transform, priorTransform;
     private final int sourceOffset, priorOffset;
+    private final int shadowPath, shadowEast, shadowSouth, shadowNow, shadowThen;
     private final int timing, policy, protection, weights;
     private final int movement;
     private final int region, pose, animation;
@@ -41,6 +42,11 @@ final class Warp implements AutoCloseable {
         priorTransform = glGetUniformLocation(program, "priorFromSource");
         sourceOffset = glGetUniformLocation(program, "sourceOffset");
         priorOffset = glGetUniformLocation(program, "priorOffset");
+        shadowPath = glGetUniformLocation(program, "shadowPath");
+        shadowEast = glGetUniformLocation(program, "shadowEast");
+        shadowSouth = glGetUniformLocation(program, "shadowSouth");
+        shadowNow = glGetUniformLocation(program, "shadowNow");
+        shadowThen = glGetUniformLocation(program, "shadowThen");
         timing = glGetUniformLocation(program, "timing");
         policy = glGetUniformLocation(program, "policy");
         protection = glGetUniformLocation(program, "protection");
@@ -102,8 +108,38 @@ final class Warp implements AutoCloseable {
             if (debris == null) debris = new DebrisRenderer();
             if (debris.prepare(source, before, stationary)) debrisId = source.id;
         }
-        if (refinement.search(source, before, stationary, match, light)) fieldId = source.id;
+        if (refinement.search(source, before, stationary, match, light)) {
+            fieldId = source.id;
+            shadow(source, before);
+        }
         if (stationary) sceneId = source.id;
+    }
+
+    private void shadow(Snapshot source, Snapshot before) {
+        glUseProgram(program);
+        var current = source.shadow;
+        var prior = before.shadow;
+        if (current == null || prior == null || Math.abs(current.slopeEast() - prior.slopeEast()) > .04f
+                || Math.abs(current.slopeSouth() - prior.slopeSouth()) > .04f) {
+            glUniform4f(shadowPath, 0, 0, 0, 0);
+            return;
+        }
+        double rise = current.up() - prior.up();
+        float east = (float)(current.east() - prior.east() + current.slopeEast() * rise);
+        float south = (float)(current.south() - prior.south() + current.slopeSouth() * rise);
+        float travel = east * east + south * south;
+        if (travel < .000001f || travel > 1) {
+            glUniform4f(shadowPath, 0, 0, 0, 0);
+            return;
+        }
+        var projection = current.receiverToFeet(source.view);
+        glUniform4f(shadowEast, projection.m00(), projection.m10(), projection.m20(), projection.m30());
+        glUniform4f(shadowSouth, projection.m02(), projection.m12(), projection.m22(), projection.m32());
+        glUniform4f(shadowPath, current.height() * current.slopeEast(), current.height() * current.slopeSouth(), east, south);
+        var now = source.view.projectOffset(east, 0, south);
+        var then = before.view.projectOffset(east, 0, south);
+        glUniform3f(shadowNow, now.x, now.y, now.w);
+        glUniform3f(shadowThen, then.x, then.y, then.w);
     }
 
     boolean scanReady() { return refinement.ready() && (sceneId != debrisId || debris.ready()); }

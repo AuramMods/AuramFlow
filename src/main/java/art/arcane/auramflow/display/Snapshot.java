@@ -16,6 +16,7 @@ final class Snapshot {
     View view;
     record Hands(int main, int off) {}
     Hands hands;
+    PlayerShadow shadow;
     final Tracks tracks = new Tracks();
     Debris debris = new Debris();
     final Layer map = new Layer(), transition = new Layer();

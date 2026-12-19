@@ -12,6 +12,7 @@ import net.irisshaders.iris.pipeline.FinalPassRenderer;
 import net.irisshaders.iris.pipeline.WorldRenderingPipeline;
 import net.irisshaders.iris.shaderpack.programs.ProgramSet;
 import net.irisshaders.iris.shadows.ShadowRenderTargets;
+import net.irisshaders.iris.shadows.ShadowRenderer;
 import net.irisshaders.iris.targets.RenderTargets;
 import net.irisshaders.iris.uniforms.FrameUpdateNotifier;
 import net.irisshaders.iris.uniforms.custom.CustomUniforms;
@@ -48,6 +49,6 @@ abstract class FinalPassMixin {
         if (!auramflow$export) return;
         var texture = renderTargets.get(2);
         Display.surface(auramflow$alternate ? texture.getAltTexture() : texture.getMainTexture(),
-                texture.getWidth(), texture.getHeight(), System.identityHashCode(this));
+                texture.getWidth(), texture.getHeight(), System.identityHashCode(this), ShadowRenderer.MODELVIEW);
     }
 }

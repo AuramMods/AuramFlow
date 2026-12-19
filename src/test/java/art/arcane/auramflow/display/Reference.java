@@ -72,6 +72,7 @@ public final class Reference {
                 suite.checkPairCoverage();
             }
             if (suite.timing || suite.settings.objects) suite.checkDebris();
+            if (suite.settings.objects) suite.checkShadow();
             boolean block = suite.checkOrbit(false);
             boolean tree = suite.checkOrbit(true);
             if (!block || !tree) throw new AssertionError("Orbit visibility: block=" + block + ", tree=" + tree);
@@ -466,6 +467,94 @@ public final class Reference {
                         || !pan && (!warp.scanReady() || !warp.sceneChanged())) throw new AssertionError("Block debris motion");
             }
         } finally { before.close(); current.close(); }
+    }
+
+    private void shadowScene(Snapshot frame, float step, boolean jump, View prior) {
+        float lift = jump ? .24f * step : 0;
+        float east = step * (jump ? -.32f : .23f);
+        float yaw = jump ? 12 * step : 0;
+        var view = new View(START + Math.round(step * 66_666_667), 1, yaw, 65, yaw, 65,
+                east, 1.62f + lift, 0, projection);
+        var facing = new Matrix4f().rotateY((float)Math.toRadians(-yaw - 180)).rotateX((float)Math.toRadians(-65));
+        var previous = prior == null ? view : prior;
+        var project = new Matrix4f(projection).rotateX((float)Math.toRadians(65))
+                .rotateY((float)Math.toRadians(previous.yaw() + 180));
+        var ray = new Vector3f();
+        for (int row = 0; row < height; row++) for (int column = 0; column < width; column++) {
+            float screenX = (column + .5f) / width, screenY = (row + .5f) / height;
+            facing.transformDirection(ray.set((2 * screenX - 1) / projection.m00(), (2 * screenY - 1) / projection.m11(), -1));
+            float depth = (float)view.up() / -ray.y;
+            float groundX = east + ray.x * depth, groundZ = ray.z * depth;
+            float across = Math.abs(groundX - east), along = groundZ - .75f * lift;
+            boolean shadow = along > .04 && along < 1.46 && (across < .26 ||
+                    across < .5 && along > .63 && along < 1.05 || across < .34 && along > 1.05);
+            if (groundX > east + .47 && groundX < east + 1.04 && along > .7 && along < .99) shadow = true;
+            int sand = 200 + (int)(15 * Math.sin(33 * groundX) * Math.cos(29 * groundZ));
+            int shade = shadow ? sand * 2 / 3 : sand;
+            int blue = groundX < -1.25 ? (step < .5f ? 48 : 192) : shade * 3 / 5;
+            int index = (row * width + column) * 4;
+            image.putInt(index, shade << 24 | (shade * 4 / 5) << 16 | blue << 8 | 255);
+            overlay.putInt(index, Math.abs(screenX - .5) < .012 && Math.abs(screenY - .5) < .03 ? 0xffffffff : image.getInt(index));
+            project.transformProject(ray.set(groundX - (float)previous.east(), -(float)previous.up(), groundZ));
+            motion.put(index, .5f * ray.x + .5f - screenX).put(index + 1, .5f * ray.y + .5f - screenY)
+                    .put(index + 2, depth).put(index + 3, 1);
+        }
+        if (frame == null) return;
+        frame.view = view;
+        frame.shadow = PlayerShadow.capture(new Matrix4f().rotateX((float)Math.atan2(1, -.75)), east, lift, 0, 1.8f);
+        upload(frame);
+    }
+
+    private void checkShadow() {
+        var before = frame();
+        var current = frame();
+        try (var warp = new Warp()) {
+            for (boolean light : new boolean[]{false, true}) for (boolean jump : new boolean[]{false, true}) {
+                warp.light(light);
+                shadowScene(before, 0, jump, null);
+                shadowScene(current, 1, jump, before.view);
+                String label = "Shadow light=" + light + " jump=" + jump;
+                double tracked = gradeShadow(label, warp, current, before, jump);
+                before.shadow = null;
+                double untracked = gradeShadow(label + " untracked", warp, current, before, jump);
+                if (!timing && (tracked > (jump ? .12 : .01) || tracked >= untracked * .4)) throw new AssertionError("Player shadow motion");
+            }
+        } finally { before.close(); current.close(); }
+    }
+
+    private double gradeShadow(String label, Warp warp, Snapshot current, Snapshot before, boolean jump) {
+        before.id = current.id + 1;
+        current.id = before.id + 1;
+        warp.prepare(current, before);
+        if (timing) {
+            timeDraw(label, warp, current, before, current.view.turn(before.view, -.5f));
+            return 0;
+        }
+        int expected = 0, wrong = 0, covered = 0;
+        long textureError = 0;
+        for (int slot = 1; slot < 6; slot++) {
+            float step = slot / 6f, fraction = step - 1;
+            warp.draw(current, before, fraction, true, current.view.turn(before.view, fraction));
+            glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+            shadowScene(null, step, jump, before.view);
+            for (int row = height / 5; row < height * 4 / 5; row++) for (int column = width / 4; column < width * 3 / 4; column++) {
+                int index = (row * width + column) * 4;
+                if (overlay.getInt(index) == 0xffffffff) {
+                    if (unsigned(index + 2) < 250) covered++;
+                    continue;
+                }
+                int red = Byte.toUnsignedInt(image.get(index));
+                boolean truth = red < 167;
+                if (truth) expected++;
+                if ((unsigned(index) < 167) != truth) wrong++;
+                if (truth) textureError += Math.abs(unsigned(index) - red);
+                if (!jump && column > width * .69 && row > height / 2 && unsigned(index + 2) < 185) covered++;
+            }
+        }
+        System.out.printf("%s expected=%d wrong=%d texture=%.2f covered=%d%n", label, expected, wrong, (double)textureError / expected, covered);
+        if (expected == 0 || covered > 0 || before.shadow != null && textureError > expected * 6L)
+            throw new AssertionError("Shadow damaged texture or overlay");
+        return (double)wrong / expected;
     }
 
     private boolean checkOrbit(boolean tree) throws IOException {

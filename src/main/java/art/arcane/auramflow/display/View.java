@@ -47,9 +47,12 @@ record View(long time, int scene, float yaw, float pitch, float aimYaw, float ai
     }
 
     Vector4f cameraOffset(View other, float amount) {
-        var offset = new Vector4f((float)(other.east - east), (float)(other.up - up), (float)(other.south - south), 0);
+        return projectOffset((float)(other.east - east) * amount, (float)(other.up - up) * amount, (float)(other.south - south) * amount);
+    }
+
+    Vector4f projectOffset(float dx, float dy, float dz) {
         return new Matrix4f(projection).rotateX((float)Math.toRadians(pitch))
-                .rotateY((float)Math.toRadians(yaw + 180)).transform(offset.mul(amount));
+                .rotateY((float)Math.toRadians(yaw + 180)).transform(new Vector4f(dx, dy, dz, 0));
     }
 
     Matrix4f fromView(View target) {
