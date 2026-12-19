@@ -1,0 +1,38 @@
+focus
+vsync true
+cap 60
+fov 85
+sweep 20 0 0
+open
+target=120
+export=true
+apply
+close
+wait 1
+dump spancold
+wait 1
+open
+enabled=true
+apply
+close
+pan 20 50 -65
+wait 1
+dump spanpan
+wait 1
+screenshot motion
+open
+enabled=false
+apply
+close
+wait 1
+dump spanoff
+screenshot off
+open
+enabled=true
+apply
+close
+wait 1
+dump spanback
+wait 1
+sweep 0 0 0
+blur

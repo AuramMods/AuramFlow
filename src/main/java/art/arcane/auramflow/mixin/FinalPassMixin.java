@@ -2,6 +2,7 @@ package art.arcane.auramflow.mixin;
 
 import art.arcane.auramflow.AuramFlow;
 import art.arcane.auramflow.display.Display;
+import art.arcane.auramflow.display.PostSource;
 import com.google.common.collect.ImmutableSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.irisshaders.iris.gl.buffer.ShaderStorageBufferHolder;
@@ -31,6 +32,7 @@ abstract class FinalPassMixin {
     @Shadow @Final private RenderTargets renderTargets;
     @Unique private boolean auramflow$export;
     @Unique private boolean auramflow$alternate;
+    @Unique private PostSource auramflow$post;
 
     @Inject(method = "<init>", at = @At("RETURN"))
     private void auramflow$resolve(WorldRenderingPipeline pipeline, ProgramSet pack, RenderTargets targets, TextureAccess noise,
@@ -41,11 +43,20 @@ abstract class FinalPassMixin {
         auramflow$export = temporal != null && temporal.getFragmentSource().orElse("").contains("auramFlowSurfaceV1")
                 && Arrays.equals(temporal.getDirectives().getDrawBuffers(), new int[]{5, 2});
         auramflow$alternate = flipped.contains(2);
+        var grade = pack.getComposite().length > 13 ? pack.getComposite()[13] : null;
+        if (Display.available() && grade != null) {
+            try {
+                auramflow$post = PostSource.resolve((PostSource.Provider) pack.getPack(), grade.getFragmentSource().orElse(""));
+            } catch (RuntimeException failure) {
+                AuramFlow.LOG.warn("AuramFlow: cannot load presentation source, keeping standalone final", failure);
+            }
+        }
         if (Display.available()) AuramFlow.LOG.info("AuramFlow: AuramBliss motion v1={}, alternate={}", auramflow$export, auramflow$alternate);
     }
 
     @Inject(method = "renderFinalPass", at = @At("RETURN"))
     private void auramflow$surface(CallbackInfo callback) {
+        Display.post(auramflow$post);
         if (!auramflow$export) return;
         var texture = renderTargets.get(2);
         Display.surface(auramflow$alternate ? texture.getAltTexture() : texture.getMainTexture(),

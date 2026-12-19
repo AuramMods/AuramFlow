@@ -1,0 +1,84 @@
+package art.arcane.auramflow.display;
+
+import art.arcane.auramflow.AuramFlow;
+
+import static org.lwjgl.opengl.GL32C.*;
+
+final class Finish implements AutoCloseable {
+    private final int array = glGenVertexArrays();
+    private final int framebuffer = glGenFramebuffers();
+    private PostSource selected;
+    private int program, phase, texelSize;
+    private Layer.Uniforms layers;
+    private int image, width, height;
+
+    boolean select(PostSource source) {
+        if (source == selected) return program != 0;
+        glUseProgram(0);
+        if (program != 0) glDeleteProgram(program);
+        program = 0;
+        selected = source;
+        if (source == null) return false;
+        try {
+            String fragment = Warp.shader("present.frag").replace("#include \"auram_present.glsl\"", source.fragment());
+            program = Warp.compile("screen.vert", source.revision(), fragment);
+            glUniform1i(glGetUniformLocation(program, "mergedWorld"), 3);
+            glUniform1i(glGetUniformLocation(program, "flowAether"), source.aether() ? 1 : 0);
+            phase = glGetUniformLocation(program, "flowPhase");
+            texelSize = glGetUniformLocation(program, "texelSize");
+            layers = new Layer.Uniforms(program);
+            AuramFlow.LOG.info("AuramFlow: presentation {} linked", source.revision());
+            return true;
+        } catch (RuntimeException error) {
+            if (program != 0) glDeleteProgram(program);
+            program = 0;
+            AuramFlow.LOG.warn("AuramFlow: presentation unavailable, keeping standalone final", error);
+            return false;
+        }
+    }
+
+    int target(int columns, int rows) {
+        if (width == columns && height == rows) return framebuffer;
+        glDeleteTextures(image);
+        image = width = height = 0;
+        image = Snapshot.allocate(false, columns, rows);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
+        try {
+            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, image, 0);
+            if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+                throw new IllegalStateException("Incomplete presentation target");
+            width = columns;
+            height = rows;
+            return framebuffer;
+        } finally {
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        }
+    }
+
+    void draw(Snapshot source, Snapshot before, float fraction, View.Turn turn, boolean synthesized) {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        glViewport(0, 0, source.width, source.height);
+        glBindVertexArray(array);
+        glUseProgram(program);
+        bind(0, source.world);
+        bind(1, source.composite);
+        bind(2, source.surface == 0 ? source.world : source.surface);
+        bind(3, synthesized ? image : source.world);
+        layers.bind(source, before, fraction, turn);
+        glUniform2f(texelSize, 1f / source.width, 1f / source.height);
+        glUniform1f(phase, fraction);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+
+    private static void bind(int unit, int texture) {
+        glActiveTexture(GL_TEXTURE0 + unit);
+        glBindTexture(GL_TEXTURE_2D, texture);
+    }
+
+    @Override public void close() {
+        glDeleteTextures(image);
+        glDeleteFramebuffers(framebuffer);
+        glDeleteVertexArrays(array);
+        if (program != 0) glDeleteProgram(program);
+    }
+}

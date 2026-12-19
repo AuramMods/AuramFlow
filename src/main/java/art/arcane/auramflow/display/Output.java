@@ -16,6 +16,7 @@ final class Output {
     long renderStart;
     private int appliedInterval = Integer.MIN_VALUE;
     private Warp warp;
+    final Finish finish = new Finish();
     final GpuTimer timer = new GpuTimer();
     final GpuTimer reconstruction = new GpuTimer();
     final GpuTimer blit = new GpuTimer();
@@ -48,12 +49,15 @@ final class Output {
     }
 
     void real(int texture, int sourceWidth, int sourceHeight, int width, int height) {
+        FrameMeter.INSTANCE.finish(null);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
         glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
         glBlitFramebuffer(0, 0, sourceWidth, sourceHeight, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     }
 
     void release() {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         if (warp != null) warp.light(false);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
         glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
@@ -110,6 +114,7 @@ final class Output {
     }
 
     void close() {
+        finish.close();
         timer.close();
         reconstruction.close();
         blit.close();

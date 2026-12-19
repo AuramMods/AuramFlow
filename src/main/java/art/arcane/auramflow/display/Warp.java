@@ -16,7 +16,8 @@ final class Warp implements AutoCloseable {
     private final int shadowPath, shadowEast, shadowSouth, shadowNow, shadowThen;
     private final int timing, policy, protection, weights;
     private final int movement;
-    private final int region, pose, animation;
+    private final Layer.Uniforms layers;
+    private final int worldOnly;
     private Refinement refinement;
     private HandMotion hands;
     private DebrisRenderer debris;
@@ -33,11 +34,8 @@ final class Warp implements AutoCloseable {
         glUniform1i(glGetUniformLocation(program, "columns"), 8);
         glUniform1i(glGetUniformLocation(program, "drift"), 9);
         glUniform1i(glGetUniformLocation(program, "flow"), 5);
-        glUniform1i(glGetUniformLocation(program, "under"), 6);
-        glUniform1i(glGetUniformLocation(program, "over"), 7);
-        region = glGetUniformLocation(program, "region");
-        pose = glGetUniformLocation(program, "pose");
-        animation = glGetUniformLocation(program, "animation");
+        layers = new Layer.Uniforms(program);
+        worldOnly = glGetUniformLocation(program, "worldOnly");
         transform = glGetUniformLocation(program, "sourceFromTarget");
         priorTransform = glGetUniformLocation(program, "priorFromSource");
         sourceOffset = glGetUniformLocation(program, "sourceOffset");
@@ -60,10 +58,14 @@ final class Warp implements AutoCloseable {
     }
 
     static int link(String vertex, String fragment) {
+        return compile(vertex, fragment, shader(fragment));
+    }
+
+    static int compile(String vertex, String fragment, String source) {
         int program = glCreateProgram();
         try {
-            attach(program, vertex, GL_VERTEX_SHADER);
-            attach(program, fragment, GL_FRAGMENT_SHADER);
+            attach(program, vertex, GL_VERTEX_SHADER, shader(vertex));
+            attach(program, fragment, GL_FRAGMENT_SHADER, source);
             glLinkProgram(program);
             if (glGetProgrami(program, GL_LINK_STATUS) == GL_FALSE) throw new IllegalStateException(glGetProgramInfoLog(program));
             glUseProgram(program);
@@ -79,16 +81,23 @@ final class Warp implements AutoCloseable {
         }
     }
 
-    private static void attach(int program, String name, int type) {
-        int shader = glCreateShader(type);
+    static String shader(String name) {
         try (var source = Warp.class.getResourceAsStream("/assets/auramflow/shaders/" + name)) {
             if (source == null) throw new IllegalStateException("Missing " + name);
-            glShaderSource(shader, new String(source.readAllBytes(), StandardCharsets.UTF_8));
+            String text = new String(source.readAllBytes(), StandardCharsets.UTF_8);
+            return text.contains("#include \"hud.glsl\"") ? text.replace("#include \"hud.glsl\"", shader("hud.glsl")) : text;
+        } catch (IOException failure) {
+            throw new IllegalStateException(name, failure);
+        }
+    }
+
+    private static void attach(int program, String name, int type, String source) {
+        int shader = glCreateShader(type);
+        try {
+            glShaderSource(shader, source);
             glCompileShader(shader);
             if (glGetShaderi(shader, GL_COMPILE_STATUS) == GL_FALSE) throw new IllegalStateException(name + ": " + glGetShaderInfoLog(shader));
             glAttachShader(program, shader);
-        } catch (IOException failure) {
-            throw new IllegalStateException(name, failure);
         } finally {
             glDeleteShader(shader);
         }
@@ -159,44 +168,12 @@ final class Warp implements AutoCloseable {
         glBindTexture(GL_TEXTURE_2D, before.surface != 0 ? before.surface : before.world);
     }
 
-    private void layer(Snapshot source, Snapshot before, float fraction, View.Turn turn) {
-        Layer layer = source.layer;
-        var current = layer.pose;
-        boolean map = current != null && current.type() == Layer.Type.MAP;
-        boolean moving = map ? turn.yaw() != 0 || fraction != 0 : fraction != 0 && source.animating(before);
-        glActiveTexture(GL_TEXTURE6);
-        glBindTexture(GL_TEXTURE_2D, moving ? layer.under : source.world);
-        glActiveTexture(GL_TEXTURE7);
-        glBindTexture(GL_TEXTURE_2D, moving ? layer.over : source.world);
-        if (!moving) {
-            glUniform4f(region, 0, 0, 0, 0);
-            return;
-        }
-        glUniform4f(region, layer.left, layer.bottom, current.type().ordinal(), current.clip());
-        if (map) {
-            float angle = -turn.yaw();
-            if (angle == 0 && source.animating(before)) {
-                float delta = View.delta(before.layer.pose.rotation(), current.rotation()) * fraction;
-                angle = Math.max(-8, Math.min(8, delta));
-            }
-            double radians = Math.toRadians(angle);
-            glUniform4f(pose, current.left(), current.top(), current.scale(), 1);
-            glUniform4f(animation, 0, 0, (float)Math.cos(radians), (float)Math.sin(radians));
-            return;
-        }
-        var prior = before.layer.pose;
-        float amount = fraction;
-        float scale = Math.max(.001f, current.scale() + amount * (current.scale() - prior.scale()));
-        float opacity = current.opacity() + (current.opacity() - prior.opacity()) * amount;
-        if (current.type() == Layer.Type.MENU) opacity = (float)(current.opacity() * Math.pow(current.opacity() / prior.opacity(), amount));
-        float alpha = Math.max(0, Math.min(1, opacity));
-        boolean book = current.type() == Layer.Type.BOOK;
-        glUniform4f(pose, current.left(), current.top(), current.scale() / scale, book ? alpha : alpha / current.opacity());
-        glUniform4f(animation, amount * (current.left() - prior.left()), amount * (current.top() - prior.top()),
-                book ? current.opacity() : 1, 0);
-    }
 
     void draw(Snapshot source, Snapshot before, float fraction, boolean worldMotion, View.Turn turn) {
+        draw(source, before, fraction, worldMotion, turn, 0);
+    }
+
+    void draw(Snapshot source, Snapshot before, float fraction, boolean worldMotion, View.Turn turn, int destination) {
         var options = source.settings;
         boolean stationary = worldMotion && source.id == sceneId && Math.abs(turn.yaw()) + Math.abs(turn.pitch()) < .001f;
         float advance = worldMotion && source.follows(before) && source.view.distance(before.view) > .00001
@@ -214,7 +191,9 @@ final class Warp implements AutoCloseable {
         glViewport(0, 0, source.width, source.height);
         glUseProgram(program);
         glUniform1i(hasDebris, fragments ? 1 : 0);
-        layer(source, before, fraction, turn);
+        glUniform1i(worldOnly, destination == 0 ? 0 : 1);
+        if (destination == 0) layers.bind(source, before, fraction, turn);
+        else glBindFramebuffer(GL_DRAW_FRAMEBUFFER, destination);
         boolean refine = fieldId == source.id && (worldMotion || options.debug == Settings.Debug.OBJECTS);
         glActiveTexture(GL_TEXTURE9);
         glBindTexture(GL_TEXTURE_2D, refine ? refinement.drift : source.world);

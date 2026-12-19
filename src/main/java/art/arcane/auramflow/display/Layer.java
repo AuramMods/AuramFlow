@@ -3,6 +3,51 @@ package art.arcane.auramflow.display;
 import static org.lwjgl.opengl.GL32C.*;
 
 final class Layer {
+    record Uniforms(int region, int pose, int animation) {
+        Uniforms(int program) {
+            this(glGetUniformLocation(program, "region"), glGetUniformLocation(program, "pose"), glGetUniformLocation(program, "animation"));
+            glUniform1i(glGetUniformLocation(program, "under"), 6);
+            glUniform1i(glGetUniformLocation(program, "over"), 7);
+        }
+
+        void bind(Snapshot source, Snapshot before, float fraction, View.Turn turn) {
+            Layer layer = source.layer;
+            var current = layer.pose;
+            boolean map = current != null && current.type() == Layer.Type.MAP;
+            boolean moving = map ? turn.yaw() != 0 || fraction != 0 : fraction != 0 && source.animating(before);
+            glActiveTexture(GL_TEXTURE6);
+            glBindTexture(GL_TEXTURE_2D, moving ? layer.under : source.world);
+            glActiveTexture(GL_TEXTURE7);
+            glBindTexture(GL_TEXTURE_2D, moving ? layer.over : source.world);
+            if (!moving) {
+                glUniform4f(region, 0, 0, 0, 0);
+                return;
+            }
+            glUniform4f(region, layer.left, layer.bottom, current.type().ordinal(), current.clip());
+            if (map) {
+                float angle = -turn.yaw();
+                if (angle == 0 && source.animating(before)) {
+                    float delta = View.delta(before.layer.pose.rotation(), current.rotation()) * fraction;
+                    angle = Math.max(-8, Math.min(8, delta));
+                }
+                double radians = Math.toRadians(angle);
+                glUniform4f(pose, current.left(), current.top(), current.scale(), 1);
+                glUniform4f(animation, 0, 0, (float)Math.cos(radians), (float)Math.sin(radians));
+                return;
+            }
+            var prior = before.layer.pose;
+            float amount = fraction;
+            float scale = Math.max(.001f, current.scale() + amount * (current.scale() - prior.scale()));
+            float opacity = current.opacity() + (current.opacity() - prior.opacity()) * amount;
+            if (current.type() == Layer.Type.MENU) opacity = (float)(current.opacity() * Math.pow(current.opacity() / prior.opacity(), amount));
+            float alpha = Math.max(0, Math.min(1, opacity));
+            boolean book = current.type() == Layer.Type.BOOK;
+            glUniform4f(pose, current.left(), current.top(), current.scale() / scale, book ? alpha : alpha / current.opacity());
+            glUniform4f(animation, amount * (current.left() - prior.left()), amount * (current.top() - prior.top()),
+                    book ? current.opacity() : 1, 0);
+        }
+    }
+
     enum Type { NONE, MAP, MENU, BOOK }
     record Pose(Type type, float left, float top, float scale, float opacity, float rotation, float clip) {
         boolean compatible(Pose before) {

@@ -80,12 +80,6 @@ final class Presenter implements Runnable {
         FrameMeter.INSTANCE.load(tier.name(), elapsed);
     }
 
-    private void synthesize(Snapshot source, Snapshot before, float fraction, boolean worldMotion, View.Turn turn) {
-        output.timer.begin();
-        try { output.warp().draw(source, before, fraction, worldMotion, turn); }
-        finally { output.timer.end(); }
-    }
-
     @Override public void run() {
         try {
             output.attach();
@@ -190,11 +184,16 @@ final class Presenter implements Runnable {
         boolean warp = offset || translated && phase != 0 || scene;
         boolean changed = motion.rotated() || (translated || sceneChanged) && (fresh || phase != lastPhase);
         boolean blit = normal && !warp && (phase == 0 || !current.animating(before));
-        if (blit) {
-            output.blit.begin();
-            try { output.real(current.composite, current.width, current.height, current.width, current.height); }
-            finally { output.blit.end(); }
-        } else synthesize(current, before, phase, warp, turn);
+        boolean post = normal && output.finish.select(current.post);
+        var timer = blit ? output.blit : output.timer;
+        timer.begin();
+        try {
+            if (post) {
+                if (warp) output.warp().draw(current, before, phase, true, turn, output.finish.target(current.width, current.height));
+                output.finish.draw(current, before, phase, turn, warp);
+            } else if (blit) output.real(current.composite, current.width, current.height, current.width, current.height);
+            else output.warp().draw(current, before, phase, warp, turn);
+        } finally { timer.end(); }
         FrameMeter.Kind kind = fresh && !warp ? FrameMeter.Kind.REAL
                 : normal && changed ? FrameMeter.Kind.GENERATED : FrameMeter.Kind.REPEAT;
         output.renderStart = current.renderStart;
@@ -212,6 +211,7 @@ final class Presenter implements Runnable {
             return;
         }
         if (FrameMeter.INSTANCE.recording()) {
+            FrameMeter.INSTANCE.finish(post ? current.post.revision() : null);
             var view = current.view;
             FrameMeter.INSTANCE.motion(new FrameMeter.Motion(view.time(), motion.time(), view.yaw(), view.pitch(),
                     turn.yaw(), turn.pitch(), turn.yaw(), turn.pitch(),

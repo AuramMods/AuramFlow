@@ -13,6 +13,7 @@ final class Snapshot {
     long ready, copyCost, captureCpu;
     int fps;
     Settings settings;
+    PostSource post;
     View view;
     record Hands(int main, int off) {}
     Hands hands;
@@ -32,7 +33,7 @@ final class Snapshot {
 
     boolean compatible(Snapshot before) {
         return before != null && id > before.id && before.width == width && before.height == height
-                && pipeline == before.pipeline && view.continuous(before.view);
+                && post == before.post && pipeline == before.pipeline && view.continuous(before.view);
     }
 
     int handGroups(Snapshot before) {

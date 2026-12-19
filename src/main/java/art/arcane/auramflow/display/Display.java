@@ -34,6 +34,7 @@ public final class Display {
     private long sequence, refreshAt;
     private int refresh, target;
     private int surface, pipeline;
+    private PostSource post;
     private Matrix4f shadowView;
     private boolean failed;
     private String reason;
@@ -183,6 +184,7 @@ public final class Display {
         active.view = null;
         active.debris.clear();
         active.surface = active.pipeline = 0;
+        active.post = null;
         active.shadowView = null;
         if (active.writing != null) {
             active.presenter.discard(active.writing);
@@ -191,6 +193,10 @@ public final class Display {
     }
 
     public static boolean available() { return active != null; }
+
+    public static void post(PostSource post) {
+        if (active != null && active.view != null) active.post = post;
+    }
 
     public static NativeImage screenshot(RenderTarget target) {
         if (active == null || active.presenter == null || active.presenter.failed
@@ -319,6 +325,7 @@ public final class Display {
             }
             try { writing.begin(targetBuffer, view, Settings.current(), target, surface, pipeline, sequence + 1); }
             finally { if (captureTimer != null) captureTimer.end(); }
+            writing.post = post;
             var game = Minecraft.getInstance();
             var player = game.player;
             Debris spare = writing.debris;
