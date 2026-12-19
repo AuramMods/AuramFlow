@@ -21,10 +21,12 @@ final class Output {
     final GpuTimer reconstruction = new GpuTimer();
     final GpuTimer blit = new GpuTimer();
 
-    Warp warp() {
+    void prepare(PostSource source) {
+        finish.select(source);
         if (warp == null) warp = new Warp();
-        return warp;
     }
+
+    Warp warp() { return warp; }
 
     Output(long window, GLCapabilities capabilities) {
         this.window = window;

@@ -318,8 +318,15 @@ public final class Display {
             failed = true;
             return;
         }
+        if (presenter != null && !output.finish.selected(post)) stop();
         if (generate && presenter == null) {
             direct.close();
+            try {
+                onWindow(() -> output.prepare(post), false);
+            } catch (RuntimeException failure) {
+                failCapture(failure);
+                return;
+            }
             presenter = new Presenter(output);
             AuramFlow.LOG.debug("AuramFlow: presenting at up to {} fps, monitor {} Hz, {}x{}", target, refresh, targetBuffer.viewWidth, targetBuffer.viewHeight);
         }

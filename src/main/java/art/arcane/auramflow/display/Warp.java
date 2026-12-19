@@ -25,9 +25,11 @@ final class Warp implements AutoCloseable {
     private long debrisId = -1;
     private long fieldId = -1, sceneId = -1;
     private boolean light;
+    private final int resolve;
 
     Warp() {
         program = link("warp.vert", "warp.frag");
+        resolve = glGetUniformLocation(program, "resolve");
         glUniform1i(glGetUniformLocation(program, "owners"), 10);
         glUniform1i(glGetUniformLocation(program, "chips"), 11);
         hasDebris = glGetUniformLocation(program, "hasDebris");
@@ -51,6 +53,14 @@ final class Warp implements AutoCloseable {
         weights = glGetUniformLocation(program, "weights");
         movement = glGetUniformLocation(program, "movement");
         array = glGenVertexArrays();
+        try {
+            refinement = new Refinement();
+            hands = new HandMotion();
+            debris = new DebrisRenderer();
+        } catch (RuntimeException failure) {
+            close();
+            throw failure;
+        }
     }
 
     static int link(String fragment) {
@@ -111,10 +121,8 @@ final class Warp implements AutoCloseable {
     private void solve(Snapshot source, Snapshot before, boolean stationary) {
         boolean match = source.settings.objects && source.surface != 0 && before.surface != 0 && source.follows(before);
         if (source.id == fieldId || !stationary && !match) return;
-        if (refinement == null) refinement = new Refinement();
         bind(source, before);
         if (match && !source.debris.empty() && !before.debris.empty()) {
-            if (debris == null) debris = new DebrisRenderer();
             if (debris.prepare(source, before, stationary)) debrisId = source.id;
         }
         if (refinement.search(source, before, stationary, match, light)) {
@@ -184,13 +192,15 @@ final class Warp implements AutoCloseable {
         if (fragments) debris.draw(source.view, turn, fraction);
         int groups = worldMotion ? source.handGroups(before) : 0;
         glActiveTexture(GL_TEXTURE8);
-        if (groups != 0) {
-            if (hands == null) hands = new HandMotion();
-            hands.bind(source, before);
-        } else glBindTexture(GL_TEXTURE_2D, source.world);
+        if (groups != 0) hands.bind(source, before);
+        else glBindTexture(GL_TEXTURE_2D, source.world);
         glViewport(0, 0, source.width, source.height);
         glUseProgram(program);
         glUniform1i(hasDebris, fragments ? 1 : 0);
+        boolean joint = source.post != null && source.post.clean() && worldMotion && fraction < 0
+                && source.follows(before) && source.surface != 0 && before.surface != 0
+                && !stationary && options.debug == Settings.Debug.NORMAL;
+        glUniform1i(resolve, joint ? 1 : 0);
         glUniform1i(worldOnly, destination == 0 ? 0 : 1);
         if (destination == 0) layers.bind(source, before, fraction, turn);
         else glBindFramebuffer(GL_DRAW_FRAMEBUFFER, destination);

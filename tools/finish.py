@@ -45,7 +45,10 @@ if __name__ == '__main__':
     parser.add_argument('--no-blur', action='store_true')
     parser.add_argument('--motion-only', action='store_true')
     parser.add_argument('--effects', action='store_true')
+    parser.add_argument('--scale', action='store_true')
     args = parser.parse_args()
     cases = ['fxwet', 'fxexit', 'fxdamage', 'fxhurt', 'fxmixed'] if args.effects else ['pan', 'still', 'real', 'off']
+    if args.scale:
+        cases = ['travel', 'off']
     for label in cases:
         score(args.directory, label, not args.no_blur, not args.motion_only)

@@ -1,0 +1,28 @@
+focus
+vsync true
+cap 60
+fov 85
+sweep 20 0 0
+open
+target=120
+export=true
+apply
+close
+pan 20 12 -25 0.035
+wait 7
+pan 20 -12 65 -0.035
+wait 7
+pan 20 1 -8 0.04
+wait 1
+dump spanabtravel
+wait 2
+open
+enabled=false
+apply
+close
+sweep 20 0 0
+wait 2
+dump spanaboff
+wait 2
+sweep 0 0 0
+blur

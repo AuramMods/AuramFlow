@@ -21,6 +21,10 @@ final class Finish implements AutoCloseable {
     private long pendingTime;
     private float pendingExposure;
 
+    boolean selected(PostSource source) { return selected == source; }
+
+    boolean active(PostSource source) { return selected(source) && program != 0; }
+
     boolean select(PostSource source) {
         if (source == selected) return program != 0;
         glUseProgram(0);
@@ -43,7 +47,7 @@ final class Finish implements AutoCloseable {
             worldOnly = glGetUniformLocation(program, "worldOnly");
             glUniform1i(glGetUniformLocation(program, "hudCoverage"), 1);
             layers = new Layer.Uniforms(program);
-            AuramFlow.LOG.info("AuramFlow: presentation {} linked", source.revision());
+            AuramFlow.LOG.info("AuramFlow: presentation {} linked, scale={}", source.revision(), source.scale());
             return true;
         } catch (RuntimeException error) {
             if (program != 0) glDeleteProgram(program);

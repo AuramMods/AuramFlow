@@ -31,11 +31,14 @@ public final class Reference {
     private final String variant;
     private final Path directory;
     private final boolean timing;
+    private final PostSource post;
     private long serial;
 
     private Reference(String[] arguments) throws IOException {
         directory = Files.createDirectories(Path.of(arguments[0]));
         variant = arguments[1];
+        post = variant.equals("scaled") || variant.equals("joint")
+                ? new PostSource("", false, true, variant, variant.equals("scaled") ? .6f : 1f) : null;
         timing = arguments[2].equals("timing");
         width = Integer.parseInt(arguments[3]);
         height = width * 9 / 16;
@@ -67,6 +70,14 @@ public final class Reference {
             glfwMakeContextCurrent(window);
             GL.createCapabilities();
             System.out.println(glGetString(GL_RENDERER) + " " + glGetString(GL_VERSION));
+            if (arguments[2].equals("resolve")) {
+                suite.checkResolve();
+                return;
+            }
+            if (suite.timing && suite.variant.equals("grid")) {
+                suite.compareCosts();
+                return;
+            }
             if (!suite.timing) {
                 suite.checkTurnEdges();
                 suite.checkPairCoverage();
@@ -184,6 +195,7 @@ public final class Reference {
 
     private Snapshot frame() {
         var frame = new Snapshot();
+        frame.post = post;
         frame.width = width;
         frame.height = height;
         frame.settings = settings;
@@ -555,6 +567,94 @@ public final class Reference {
         if (expected == 0 || covered > 0 || before.shadow != null && textureError > expected * 6L)
             throw new AssertionError("Shadow damaged texture or overlay");
         return (double)wrong / expected;
+    }
+
+    private void compareCosts() {
+        var before = frame();
+        var current = frame();
+        try (var warp = new Warp()) {
+            for (boolean tree : new boolean[]{false,true}) {
+                before.id = current.id + 1;
+                current.id = before.id + 1;
+                before.view = orbit(tree, 0, START);
+                current.view = orbit(tree, 1, START + 66_666_667);
+                terrain(before.view, before.view, tree);
+                upload(before);
+                terrain(current.view, before.view, tree);
+                upload(current);
+                warp.prepare(current, before);
+                for (float scale : new float[]{0,1,.85f,.75f,.6f,.5f,1,0}) {
+                    current.post = before.post = scale == 0 ? null : new PostSource("", false, true, "qa", scale);
+                    timeDraw((tree ? "tree" : "block") + " scale=" + scale, warp, current, before, current.view.turn(before.view, -.5f));
+                }
+            }
+        } finally { before.close(); current.close(); }
+    }
+
+    private ByteBuffer readTexture(int texture, boolean field) {
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        var bytes = BufferUtils.createByteBuffer(image.capacity() * (field ? 2 : 1));
+        glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, field ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, bytes);
+        return bytes;
+    }
+
+    private void checkResolve() {
+        var before = frame();
+        var current = frame();
+        try (var warp = new Warp()) {
+            float travel = 6;
+            for (int index = 0; index < 2; index++) {
+                var frame = index == 0 ? before : current;
+                frame.id = index + 1;
+                frame.view = new View(START + index * 50_000_000L, 1, 0, 0, 0, 0,
+                        index * travel * 8 / (width * projection.m00()), 0, 0, projection);
+                for (int pixel = 0; pixel < width * height; pixel++) {
+                    int column = pixel % width;
+                    int sample = (int)Math.round(120 + 54 * Math.sin((column - index * travel) * .31)) + index * 4;
+                    int offset = pixel * 4;
+                    image.putInt(offset, sample * 0x01010100 | 255);
+                    motion.put(offset, -travel / width).put(offset + 1, 0).put(offset + 2, 4)
+                            .put(offset + 3, index == 0 && column < width / 3 ? 9 : 1);
+                }
+                overlay.put(0, image, 0, image.capacity());
+                upload(frame);
+            }
+            var first = readTexture(before.world, false);
+            var second = readTexture(current.world, false);
+            var history = readTexture(before.surface, true);
+            var field = readTexture(current.surface, true);
+            var still = new View.Turn(0,0);
+            for (float scale : new float[]{1, .85f, .75f, .6f, .5f}) {
+                before.post = current.post = new PostSource("", false, true, "qa", scale);
+                long accepted = 0, rejected = 0;
+                int samples = 0;
+                for (int slot = 1; slot < 6; slot++) {
+                    float phase = slot / 6f - 1;
+                    warp.draw(current,before,phase,true,still);
+                    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                    for (int column = 12; column < width - 12; column++) {
+                        int index = (width * (height / 2) + column) * 4;
+                        int error = Math.abs(unsigned(index) - Byte.toUnsignedInt(second.get(index + 4 * (6 - slot))));
+                        if (column > width / 2) {
+                            accepted += error;
+                            samples++;
+                        } else if (column < width / 4) rejected += error;
+                    }
+                }
+                if (accepted < samples || rejected != 0) throw new AssertionError("Unvalidated joint history: " + accepted + "/" + rejected);
+                for (int inserts : new int[]{0,1,3,5,17}) {
+                    for (int slot = 0; slot < inserts; slot++) warp.draw(current,before,-(inserts-slot)/(inserts+1f),true,still);
+                    warp.draw(current,before,0,false,still);
+                    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                    if (!pixels.equals(second) || !readTexture(before.world,false).equals(first)
+                            || !readTexture(current.world,false).equals(second) || !readTexture(before.surface,true).equals(history)
+                            || !readTexture(current.surface,true).equals(field)) throw new AssertionError("Insertion changed real data");
+                }
+                System.out.printf("Joint %.2f %dx%d accepted delta=%.3f rejected=%d real intact%n", scale,
+                        current.post.extent(width), current.post.extent(height), (double)accepted / samples, rejected);
+            }
+        } finally { before.close(); current.close(); }
     }
 
     private boolean checkOrbit(boolean tree) throws IOException {

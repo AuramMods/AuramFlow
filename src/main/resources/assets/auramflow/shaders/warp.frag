@@ -31,6 +31,7 @@ uniform vec4 timing;
 uniform ivec4 policy;
 uniform vec4 protection;
 uniform vec2 weights;
+uniform bool resolve;
 
 const vec3 classes[12] = vec3[12](vec3(0),vec3(.28,.5,.25),vec3(.2,.5,.95),vec3(.5,.28,.8),
     vec3(1,.1,.1),vec3(1,.55,0),vec3(0,.9,.9),vec3(.95,.1,.65),vec3(1,1,.3),vec3(.6),vec3(.1,.65,1),vec3(1));
@@ -120,6 +121,19 @@ float terrainHit(sampler2D depths, vec4 clip, vec3 offset, vec2 size, vec4 local
     }
     if (clip.w <= .001 || field.z <= offset.z || !inside(point) || !scenery(field.w)) return 0.0;
     return field.w == 2.0 ? 65000.0 : (field.z - offset.z) / clip.w;
+}
+
+vec3 jointDetail(vec3 current, vec2 point, vec2 previous, vec2 size, vec4 field) {
+    vec2 error = abs((point + field.xy - previous) * size);
+    if (max(error.x,error.y) > 1.0 || !inside(previous)) return current;
+    vec3 past = texture(history,previous).rgb;
+    float agreement = 1.0 - smoothstep(.018,.07,peak(abs(current - past)));
+    if (agreement <= 0.0) return current;
+    vec3 first = textureOffset(world,point,ivec2(1,-1)).rgb;
+    vec3 second = textureOffset(world,point,ivec2(-1,1)).rgb;
+    vec3 lower = min(current,min(first,second));
+    vec3 upper = max(current,max(first,second));
+    return mix(current,clamp(past,lower,upper),-movement.y * agreement);
 }
 
 bool inFootprint(vec2 ground) {
@@ -282,7 +296,7 @@ void main() {
     vec2 size = vec2(textureSize(world, 0));
     vec2 rotation = position.xy / max(position.w, 0.001) * 0.5 + 0.5 - uv;
     vec3 original = texture(world, uv).rgb;
-    vec3 finalPixel = texture(composite, uv).rgb;
+    vec3 finalPixel = worldOnly ? original : texture(composite, uv).rgb;
     vec4 base = policy.x > 0 ? texture(surface, uv) : vec4(0,0,1,1);
     vec3 hand;
     if (policy.y == 0 && policy.z != 0 && handSample(base,rotation,size,hand)) {
@@ -300,6 +314,7 @@ void main() {
     vec2 sampleUV = projected;
     vec4 field = base;
     bool mapped = false;
+    vec2 detail = vec2(-1.0);
     vec3 shadowPrior = vec3(0);
     if (timing.x != 0.0 && movement.z <= 0.0 && policy.x == 2 && policy.y == 0 && protection.y > 0.0
             && scenery(base.w) && scenery(texture(surface, projected).w)) {
@@ -321,6 +336,8 @@ void main() {
             mapped = true;
             sampleUV = currentField.w == 2.0 ? skySample(surface,currentPoint,size) : currentPoint;
             field = currentField;
+            if (resolve && (field.w == 1.0 || field.w == 3.0) && olderField.w == field.w
+                    && abs(distanceThen - distanceNow) < .01 * distanceNow) detail = olderPoint;
             if (movement.x > 0.0 && timing.x < 0.0 && any(notEqual(shadowPath.zw,vec2(0)))
                     && currentField.w == 1.0 && olderField.w == 1.0 && currentField.z < 12.0
                     && abs(distanceThen - distanceNow) < .015 * distanceNow && nearShadow(currentPoint,currentField.z)) {
@@ -468,6 +485,18 @@ void main() {
         }
     }
     vec3 result = texture(world, sampleUV).rgb;
+    if (resolve && confidence == 1.0 && dot(residual,residual) == 0.0 && shadowPrior.z == 0.0
+            && base.w == field.w && (field.w == 1.0 || field.w == 3.0)) {
+        if (timing.x == 0.0) {
+            vec4 previous = priorFromSource * position;
+            vec2 older = previous.xy / max(previous.w,.001) * .5 + .5;
+            vec4 past = texture(priorSurface,older);
+            if (previous.w > .001 && past.w == field.w && abs(past.z * position.w - field.z * previous.w) < .01 * field.z)
+                detail = older;
+        }
+        if (detail.x >= 0.0 && (!hasDebris || texture(owners,detail).g == 0.0))
+            result = jointDetail(result,sampleUV,detail,size,field);
+    }
     if (shadowPrior.z > 0.0 && dot(residual,residual) == 0.0 && (!hasDebris || texture(owners,shadowPrior.xy).g == 0.0)) {
         result = playerShadow(vec3(sampleUV,field.z),shadowPrior,result);
     }

@@ -165,7 +165,7 @@ final class Presenter implements Runnable {
         var motion = trajectory.evaluate(current.view, before.view, target, current.submitted, clock.period(), stationary);
         float phase = motion.phase();
         boolean normal = settings.debug == Settings.Debug.NORMAL;
-        boolean post = normal && output.finish.select(current.post);
+        boolean post = normal && output.finish.active(current.post);
         boolean nativeOnly = normal && current.post != null && !post;
         if (nativeOnly) phase = 0;
         if (fresh && !nativeOnly && before != current && (phase != 0 || !normal)) {

@@ -44,6 +44,8 @@ final class Refinement implements AutoCloseable {
     boolean search(Snapshot source, Snapshot before, boolean stationary, boolean match, boolean light) {
         fallback = source.world;
         int step = source.settings.sampleStep(source.width, source.height);
+        if (source.post != null && source.settings.spacing == 0)
+            step = source.post.motionStep(source.width, source.height, step);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
         try {
             glActiveTexture(GL_TEXTURE5);
