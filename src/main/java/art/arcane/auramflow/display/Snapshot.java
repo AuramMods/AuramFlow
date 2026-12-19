@@ -6,7 +6,7 @@ import com.mojang.blaze3d.pipeline.RenderTarget;
 import static org.lwjgl.opengl.GL32C.*;
 
 final class Snapshot {
-    int width, height, world, composite;
+    int width, height, world, composite, backdrop;
     int surface, pipeline;
     private int reader;
     long id, submitted, fence, renderStart;
@@ -14,6 +14,8 @@ final class Snapshot {
     int fps;
     Settings settings;
     PostSource post;
+    long interval;
+    boolean paused;
     View view;
     record Hands(int main, int off) {}
     Hands hands;
@@ -49,17 +51,25 @@ final class Snapshot {
                 || surface != 0 && view.distance(before.view) * scale > 0.00015;
     }
 
-    void begin(RenderTarget target, View view, Settings settings, int fps, int motion, int pipeline, long id) {
+    void begin(RenderTarget target, View view, Settings settings, int fps, int motion, int pipeline, long id,
+               PostSource post, int scene, boolean paused) {
         recycle();
         map.reset();
         transition.reset();
         transition.expire(view.time());
         layer = map;
+        interval = fps == 0 && !paused && !this.paused && post == this.post && pipeline == this.pipeline
+                && id == this.id + 1 && width == target.viewWidth && height == target.viewHeight
+                && view.continuous(this.view) ? view.time() - this.view.time() : 0;
+        this.paused = paused;
+        this.post = post;
         this.id = id;
         this.view = view;
         this.settings = settings;
         this.fps = fps;
-        if (target.viewWidth != width || target.viewHeight != height || (motion == 0) != (surface == 0)) {
+        boolean separate = scene != 0 && fps != 0;
+        if (target.viewWidth != width || target.viewHeight != height || (motion == 0) != (surface == 0)
+                || separate != (backdrop != 0)) {
             close();
             width = target.viewWidth;
             height = target.viewHeight;
@@ -68,6 +78,7 @@ final class Snapshot {
             try {
                 glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
                 world = allocate(false, width, height);
+                if (separate) backdrop = allocate(false, width, height);
                 if (fps != 0) composite = allocate(false, width, height);
                 if (motion != 0) {
                     reader = glGenFramebuffers();
@@ -79,20 +90,25 @@ final class Snapshot {
             }
         }
         this.pipeline = pipeline;
-        if (motion != 0) copySurface(motion);
-        copy(target, world);
+        if (motion != 0) copyTexture(motion, surface);
+        if (scene != 0) copyTexture(scene, world);
+        else copy(target, world);
     }
 
-    private void copySurface(int motion) {
+    void backdrop(RenderTarget target) {
+        copy(target, backdrop);
+    }
+
+    private void copyTexture(int input, int output) {
         int read = glGetInteger(GL_READ_FRAMEBUFFER_BINDING);
         int bound = glGetInteger(GL_TEXTURE_BINDING_2D);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, reader);
-        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, motion, 0);
+        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, input, 0);
         try {
             if (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-                throw new IllegalStateException("Incomplete AuramBliss motion target");
+                throw new IllegalStateException("Incomplete AuramBliss input target");
             }
-            glBindTexture(GL_TEXTURE_2D, surface);
+            glBindTexture(GL_TEXTURE_2D, output);
             glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
         } finally {
             glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
@@ -155,9 +171,10 @@ final class Snapshot {
         map.close();
         transition.close();
         glDeleteTextures(world);
+        glDeleteTextures(backdrop);
         glDeleteTextures(composite);
         glDeleteTextures(surface);
         glDeleteFramebuffers(reader);
-        world = composite = width = height = surface = reader = 0;
+        world = backdrop = composite = width = height = surface = reader = 0;
     }
 }

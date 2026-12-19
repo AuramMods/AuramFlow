@@ -3,6 +3,6 @@
   "minVersion": "0.8.5",
   "package": "art.arcane.flowreplay.mixin",
   "compatibilityLevel": "JAVA_17",
-  "client": ["ReadbackMixin", "FreezeMixin"],
+  "client": ["ReadbackMixin", "FreezeMixin", "FinishMixin"],
   "injectors": {"defaultRequire": 1}
 }

@@ -32,6 +32,7 @@ abstract class FinalPassMixin {
     @Shadow @Final private RenderTargets renderTargets;
     @Unique private boolean auramflow$export;
     @Unique private boolean auramflow$alternate;
+    @Unique private boolean auramflow$gradedAlt;
     @Unique private PostSource auramflow$post;
 
     @Inject(method = "<init>", at = @At("RETURN"))
@@ -43,6 +44,7 @@ abstract class FinalPassMixin {
         auramflow$export = temporal != null && temporal.getFragmentSource().orElse("").contains("auramFlowSurfaceV1")
                 && Arrays.equals(temporal.getDirectives().getDrawBuffers(), new int[]{5, 2});
         auramflow$alternate = flipped.contains(2);
+        auramflow$gradedAlt = flipped.contains(7);
         var grade = pack.getComposite().length > 13 ? pack.getComposite()[13] : null;
         if (Display.available() && grade != null) {
             try {
@@ -54,12 +56,19 @@ abstract class FinalPassMixin {
         if (Display.available()) AuramFlow.LOG.info("AuramFlow: AuramBliss motion v1={}, alternate={}", auramflow$export, auramflow$alternate);
     }
 
-    @Inject(method = "renderFinalPass", at = @At("RETURN"))
+    @Inject(method = "renderFinalPass", at = @At(value = "INVOKE",
+            target = "Lnet/irisshaders/iris/pathways/FullScreenQuadRenderer;renderQuad()V"))
     private void auramflow$surface(CallbackInfo callback) {
-        Display.post(auramflow$post);
+        boolean clean = auramflow$post != null && auramflow$post.clean();
+        Display.post(clean ? null : auramflow$post);
         if (!auramflow$export) return;
         var texture = renderTargets.get(2);
         Display.surface(auramflow$alternate ? texture.getAltTexture() : texture.getMainTexture(),
                 texture.getWidth(), texture.getHeight(), System.identityHashCode(this), ShadowRenderer.MODELVIEW);
+        if (clean) {
+            var scene = renderTargets.get(7);
+            Display.clean(auramflow$post, auramflow$gradedAlt ? scene.getMainTexture() : scene.getAltTexture(),
+                    scene.getWidth(), scene.getHeight());
+        }
     }
 }

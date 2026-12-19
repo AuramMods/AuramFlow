@@ -31,7 +31,7 @@ public final class Display {
     private final Snapshot direct = new Snapshot();
     private boolean generate, processed;
     private Debris debris = new Debris();
-    private GpuTimer captureTimer, compositeTimer;
+    private GpuTimer captureTimer, compositeTimer, backdropTimer;
     private View view;
     private long sequence, refreshAt;
     private int refresh, target;
@@ -304,30 +304,28 @@ public final class Display {
         if (active != null && active.view != null) active.capture(Minecraft.getInstance().getMainRenderTarget(), partial);
     }
 
-    private void capture(RenderTarget targetBuffer, float partial) {
-        if (!generate) {
-            if (post == null || failed) return;
-            try {
-                direct.begin(targetBuffer, view, Settings.current(), 0, surface, pipeline, sequence + 1);
-                direct.post = post;
-                onWindow(() -> processed = output.finish.direct(direct, targetBuffer.getColorTextureId()), true);
-            } catch (RuntimeException failure) {
-                failed = true;
-                AuramFlow.LOG.error("AuramFlow: keeping standalone world after real finish failure", failure);
-            }
-            return;
-        }
+    public static void clean(PostSource post, int texture, int columns, int rows) {
+        if (active == null || active.view == null || active.surface == 0 || active.failed) return;
+        var main = Minecraft.getInstance().getMainRenderTarget();
+        if (columns != main.viewWidth || rows != main.viewHeight) return;
+        active.post = post;
+        active.prepare(main, texture);
+    }
+
+    private void prepare(RenderTarget targetBuffer, int scene) {
+        if (failed || !generate && post == null) return;
         if (presenter != null && presenter.failed) {
             failed = true;
             return;
         }
-        if (presenter == null) {
+        if (generate && presenter == null) {
             direct.close();
             presenter = new Presenter(output);
             AuramFlow.LOG.debug("AuramFlow: presenting at up to {} fps, monitor {} Hz, {}x{}", target, refresh, targetBuffer.viewWidth, targetBuffer.viewHeight);
         }
-        writing = presenter.acquire();
-        if (writing == null) {
+        if (generate && writing == null) writing = presenter.acquire();
+        Snapshot frame = generate ? writing : direct;
+        if (frame == null) {
             FrameMeter.INSTANCE.drop();
             return;
         }
@@ -335,15 +333,43 @@ public final class Display {
             if (FrameMeter.INSTANCE.recording() && captureTimer == null) {
                 captureTimer = new GpuTimer();
                 compositeTimer = new GpuTimer();
+                backdropTimer = new GpuTimer();
             }
             long start = System.nanoTime();
             if (captureTimer != null && FrameMeter.INSTANCE.recording()) {
                 captureTimer.sample();
                 captureTimer.beginShared();
             }
-            try { writing.begin(targetBuffer, view, Settings.current(), target, surface, pipeline, sequence + 1); }
+            try {
+                frame.begin(targetBuffer, view, Settings.current(), target, surface, pipeline, sequence + 1,
+                        post, scene, Minecraft.getInstance().isPaused());
+            }
             finally { if (captureTimer != null) captureTimer.end(); }
-            writing.post = post;
+            frame.captureCpu = System.nanoTime() - start;
+        } catch (RuntimeException failure) {
+            failCapture(failure);
+        }
+    }
+
+    private void capture(RenderTarget targetBuffer, float partial) {
+        if (post == null || !post.clean()) prepare(targetBuffer, 0);
+        if (failed) return;
+        try {
+            if (!generate) {
+                if (post != null && direct.id == sequence + 1)
+                    onWindow(() -> processed = output.finish.direct(direct, targetBuffer.getColorTextureId()), true);
+                return;
+            }
+            if (writing == null) return;
+            long start = System.nanoTime();
+            if (writing.backdrop != 0) {
+                if (backdropTimer != null && FrameMeter.INSTANCE.recording()) {
+                    backdropTimer.sample();
+                    backdropTimer.beginShared();
+                }
+                try { writing.backdrop(targetBuffer); }
+                finally { if (backdropTimer != null) backdropTimer.end(); }
+            }
             if (post != null) Coverage.begin(targetBuffer.frameBufferId);
             var game = Minecraft.getInstance();
             var player = game.player;
@@ -360,18 +386,22 @@ public final class Display {
                     writing.shadow = PlayerShadow.capture(shadowView, feet.x, feet.y, feet.z, player.getBbHeight());
                 }
             }
-            writing.captureCpu = System.nanoTime() - start;
+            writing.captureCpu += System.nanoTime() - start;
             writing.hands = surface != 0 && writing.settings.hands && player != null && game.getCameraEntity() == player
                     && game.options.getCameraType().isFirstPerson() && !game.options.hideGui
                     ? new Snapshot.Hands(Item.getId(player.getMainHandItem().getItem()), Item.getId(player.getOffhandItem().getItem())) : null;
             writing.renderStart = renderStart;
         } catch (RuntimeException failure) {
-            Coverage.end();
-            presenter.discard(writing);
-            writing = null;
-            failed = true;
-            AuramFlow.LOG.error("AuramFlow: snapshot failed, returning to real frames", failure);
+            failCapture(failure);
         }
+    }
+
+    private void failCapture(RuntimeException failure) {
+        Coverage.end();
+        if (presenter != null) presenter.discard(writing);
+        writing = null;
+        failed = true;
+        AuramFlow.LOG.error("AuramFlow: snapshot failed, returning to real frames", failure);
     }
 
     public static void blit(RenderTarget target, int width, int height) {
@@ -413,7 +443,7 @@ public final class Display {
                 writing.copyCost = 0;
                 if (compositeTimer != null && FrameMeter.INSTANCE.recording()) {
                     compositeTimer.sample();
-                    writing.copyCost = captureTimer.last() + compositeTimer.last();
+                    writing.copyCost = captureTimer.last() + compositeTimer.last() + (writing.backdrop == 0 ? 0 : backdropTimer.last());
                     compositeTimer.beginShared();
                 }
                 try { writing.finish(target, sequence); }
@@ -435,7 +465,7 @@ public final class Display {
         onWindow(() -> {
             try {
                 output.real(target.getColorTextureId(), target.viewWidth, target.viewHeight, width, height);
-                if (processed) FrameMeter.INSTANCE.finish(post.revision());
+                if (processed) FrameMeter.INSTANCE.finish(post.revision(), output.finish.exposure());
                 output.swap(FrameMeter.Kind.REAL, sequence, System.nanoTime(), 0);
             } catch (RuntimeException failure) {
                 AuramFlow.LOG.error("AuramFlow: retrying display after failed blit", failure);
@@ -463,6 +493,7 @@ public final class Display {
         active.direct.close();
         if (active.captureTimer != null) active.captureTimer.close();
         if (active.compositeTimer != null) active.compositeTimer.close();
+        if (active.backdropTimer != null) active.backdropTimer.close();
         active.output.attach();
         active.output.close();
         glfwDestroyWindow(active.producer);

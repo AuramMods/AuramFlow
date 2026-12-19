@@ -13,6 +13,10 @@ final class Finish implements AutoCloseable {
     private int program, phase, texelSize, worldOnly;
     private Layer.Uniforms layers;
     private int image, width, height;
+    private final Shutter shutter = new Shutter();
+    private int exposure;
+    private long pendingTime;
+    private float pendingExposure;
 
     boolean select(PostSource source) {
         if (source == selected) return program != 0;
@@ -27,6 +31,7 @@ final class Finish implements AutoCloseable {
             glUniform1i(glGetUniformLocation(program, "mergedWorld"), 3);
             glUniform1i(glGetUniformLocation(program, "flowAether"), source.aether() ? 1 : 0);
             phase = glGetUniformLocation(program, "flowPhase");
+            exposure = glGetUniformLocation(program, "flowExposure");
             texelSize = glGetUniformLocation(program, "texelSize");
             worldOnly = glGetUniformLocation(program, "worldOnly");
             glUniform1i(glGetUniformLocation(program, "hudCoverage"), 1);
@@ -66,7 +71,7 @@ final class Finish implements AutoCloseable {
             glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, destination, 0);
             if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
                 throw new IllegalStateException("Incomplete real presentation target");
-            draw(source, source, 0, STILL, false);
+            draw(source, source, 0, STILL, false, source.view.time());
             int error = glGetError();
             if (error != GL_NO_ERROR) throw new IllegalStateException("Real presentation GL error " + error);
             return true;
@@ -76,21 +81,35 @@ final class Finish implements AutoCloseable {
         }
     }
 
-    void draw(Snapshot source, Snapshot before, float fraction, View.Turn turn, boolean synthesized) {
+    void draw(Snapshot source, Snapshot before, float fraction, View.Turn turn, boolean synthesized, long sample) {
         if (source.fps != 0) glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         glViewport(0, 0, source.width, source.height);
         glBindVertexArray(array);
         glUseProgram(program);
-        bind(0, source.world);
+        bind(0, source.backdrop == 0 ? source.world : source.backdrop);
         bind(1, source.fps == 0 ? source.world : source.composite);
         bind(2, source.surface == 0 ? source.world : source.surface);
         bind(3, synthesized ? image : source.world);
+        bind(4, before.surface == 0 ? source.world : before.surface);
         layers.bind(source, before, fraction, turn);
         glUniform2f(texelSize, 1f / source.width, 1f / source.height);
         glUniform1f(phase, fraction);
+        long interval = source.fps == 0 ? source.interval : source.follows(before) && !source.paused && !before.paused
+                ? source.view.time() - before.view.time() : 0;
+        pendingTime = sample;
+        pendingExposure = shutter.exposure(source.id, sample, source.view.time(), interval, System.nanoTime());
+        glUniform1f(exposure, pendingExposure);
         glUniform1i(worldOnly, source.fps == 0 ? 1 : 0);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
+
+    void submitted(long id, boolean success) {
+        if (success) shutter.presented(id, pendingTime, pendingExposure, System.nanoTime());
+        pendingTime = 0;
+        pendingExposure = 0;
+    }
+
+    float exposure() { return pendingExposure; }
 
     private static void bind(int unit, int texture) {
         glActiveTexture(GL_TEXTURE0 + unit);

@@ -165,7 +165,10 @@ final class Presenter implements Runnable {
         var motion = trajectory.evaluate(current.view, before.view, target, current.submitted, clock.period(), stationary);
         float phase = motion.phase();
         boolean normal = settings.debug == Settings.Debug.NORMAL;
-        if (fresh && before != current && (phase != 0 || !normal)) {
+        boolean post = normal && output.finish.select(current.post);
+        boolean nativeOnly = normal && current.post != null && !post;
+        if (nativeOnly) phase = 0;
+        if (fresh && !nativeOnly && before != current && (phase != 0 || !normal)) {
             output.reconstruction.begin();
             try {
                 if (scanning) output.warp().scan(current, before);
@@ -181,16 +184,15 @@ final class Presenter implements Runnable {
         boolean translated = current.follows(before) && current.surface != 0
                 && current.view.distance(before.view) > .00015;
         boolean scene = stationary && phase != 0 && (sceneChanged || scanning || phase < 0 && settings.portals);
-        boolean warp = offset || translated && phase != 0 || scene;
-        boolean changed = motion.rotated() || (translated || sceneChanged) && (fresh || phase != lastPhase);
+        boolean warp = !nativeOnly && (offset || translated && phase != 0 || scene);
+        boolean changed = !nativeOnly && (motion.rotated() || (translated || sceneChanged) && (fresh || phase != lastPhase));
         boolean blit = normal && !warp && (phase == 0 || !current.animating(before));
-        boolean post = normal && output.finish.select(current.post);
         var timer = blit ? output.blit : output.timer;
         timer.begin();
         try {
             if (post) {
                 if (warp) output.warp().draw(current, before, phase, true, turn, output.finish.target(current.width, current.height));
-                output.finish.draw(current, before, phase, turn, warp);
+                output.finish.draw(current, before, phase, turn, warp, motion.time());
             } else if (blit) output.real(current.composite, current.width, current.height, current.width, current.height);
             else output.warp().draw(current, before, phase, warp, turn);
         } finally { timer.end(); }
@@ -211,7 +213,7 @@ final class Presenter implements Runnable {
             return;
         }
         if (FrameMeter.INSTANCE.recording()) {
-            FrameMeter.INSTANCE.finish(post ? current.post.revision() : null);
+            FrameMeter.INSTANCE.finish(post ? current.post.revision() : null, post ? output.finish.exposure() : 0);
             var view = current.view;
             FrameMeter.INSTANCE.motion(new FrameMeter.Motion(view.time(), motion.time(), view.yaw(), view.pitch(),
                     turn.yaw(), turn.pitch(), turn.yaw(), turn.pitch(),

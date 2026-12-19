@@ -12,7 +12,8 @@ public final class FrameMeter {
                          long parkedNanos, long notReady, long discarded, long missed, long leadNanos, String reason) {}
     private Timing timing;
     private String finish;
-    public void finish(String revision) { finish = revision; }
+    private float exposure;
+    public void finish(String revision, float exposure) { finish = revision; this.exposure = exposure; }
     public void timing(Timing timing) { this.timing = timing; }
 
     public boolean recording() { return Feedback.active() != null; }
@@ -72,8 +73,9 @@ public final class FrameMeter {
         }
         Feedback capture = Feedback.active();
         if (capture != null) capture.add(now, kind, id, submitted, camera, phase, status, target, refresh, tier,
-                gpuNanos, produced, dropped, failed, late, motion, timing, finish);
+                gpuNanos, produced, dropped, failed, late, motion, timing, finish, exposure);
         finish = null;
+        exposure = 0;
         motion = null;
         timing = null;
     }

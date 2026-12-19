@@ -49,7 +49,7 @@ final class Output {
     }
 
     void real(int texture, int sourceWidth, int sourceHeight, int width, int height) {
-        FrameMeter.INSTANCE.finish(null);
+        FrameMeter.INSTANCE.finish(null, 0);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
         glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
@@ -95,6 +95,7 @@ final class Output {
             }
             presented = present(window, kind, id, submitted, renderStart, fraction);
         } finally {
+            finish.submitted(id, presented);
             if (request != null) request.result().complete(presented ? pixels : null);
         }
     }

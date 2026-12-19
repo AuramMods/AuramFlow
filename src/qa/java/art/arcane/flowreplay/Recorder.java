@@ -27,6 +27,62 @@ public final class Recorder {
     private static final StringBuilder cameras = new StringBuilder();
     private static boolean frozen;
     private static ByteBuffer still;
+    private static final ArrayList<Image> comparison = new ArrayList<>();
+
+    public static void stage(boolean finished) {
+        String request = label;
+        if (request == null || !request.startsWith("spanab")) return;
+        int draw = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
+        if (!finished && draw == 0) return;
+        int read = glGetInteger(GL_READ_FRAMEBUFFER_BINDING);
+        int active = glGetInteger(GL_ACTIVE_TEXTURE);
+        int bound = glGetInteger(GL_TEXTURE_BINDING_2D);
+        int target = glGenFramebuffers();
+        try {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, draw);
+            if (!finished) {
+                copyStage("native");
+                return;
+            }
+            copyStage("result");
+            glBindTexture(GL_TEXTURE_2D, bound);
+            glBindFramebuffer(GL_FRAMEBUFFER, target);
+            for (int unit : new int[]{0, 3}) {
+                if (unit == 0 && draw != 0) continue;
+                glActiveTexture(GL_TEXTURE0 + unit);
+                int input = glGetInteger(GL_TEXTURE_BINDING_2D);
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, input, 0);
+                copyStage(unit == 0 ? "native" : "input");
+                glBindTexture(GL_TEXTURE_2D, input);
+            }
+            int merged = glGetInteger(GL_TEXTURE_BINDING_2D);
+            int program = glGetInteger(GL_CURRENT_PROGRAM);
+            int exposure = glGetUniformLocation(program, "flowExposure");
+            int control = glGenTextures();
+            glBindTexture(GL_TEXTURE_2D, control);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0L);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, control, 0);
+            glBindTexture(GL_TEXTURE_2D, merged);
+            float amount = exposure < 0 ? 0 : glGetUniformf(program, exposure);
+            glUniform1f(exposure, 0);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            glUniform1f(exposure, amount);
+            comparison.add(new Image(control, width, height, "control"));
+        } finally {
+            glActiveTexture(active);
+            glBindTexture(GL_TEXTURE_2D, bound);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+            glDeleteFramebuffers(target);
+        }
+    }
+
+    private static void copyStage(String name) {
+        int texture = glGenTextures();
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 0, 0, width, height, 0);
+        comparison.add(new Image(texture, width, height, name));
+    }
 
     public static void freeze(boolean enabled) {
         frozen = enabled;
@@ -100,6 +156,9 @@ public final class Recorder {
             glBindTexture(GL_TEXTURE_2D, bound);
             glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
             frames.add(new Image(texture, width, height, sequence + "-" + frames.size() + "-" + id + "-" + kind));
+            String key = frames.get(frames.size() - 1).name();
+            for (Image stage : comparison) frames.add(new Image(stage.texture(), width, height, key + "-" + stage.name()));
+            comparison.clear();
         }
     }
 
@@ -115,7 +174,7 @@ public final class Recorder {
             trace.setLength(0);
             lastFlush = now;
         }
-        if (frames.size() < (sequence != null && sequence.startsWith("span") ? 10 : 6)) return;
+        if (frames.size() < (sequence != null && sequence.startsWith("spanab") ? 50 : sequence != null && sequence.startsWith("span") ? 10 : 6)) return;
         int bound = glGetInteger(GL_TEXTURE_BINDING_2D);
         for (Image frame : frames) {
             glBindTexture(GL_TEXTURE_2D, frame.texture());
