@@ -31,6 +31,11 @@ final class HandMotion implements AutoCloseable {
         }
     }
 
+    void prime() {
+        glUseProgram(program);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+
     static float ratio(long measured, long prior, long interval, long next) {
         if (measured != prior || interval <= 0) return 0;
         float ratio = (float)next / interval;

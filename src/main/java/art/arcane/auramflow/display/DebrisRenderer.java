@@ -29,6 +29,29 @@ final class DebrisRenderer implements AutoCloseable {
         allocate(poses, GL_RGBA32F, 4, Debris.LIMIT);
     }
 
+    void prime(FirstDraw scratch) {
+        glUseProgram(program);
+        scratch.target(GL_RG8, true);
+        drawOwners(1);
+        glColorMask(true, true, true, true);
+        scratch.target(GL_RGBA8, true);
+        glUniform1i(pass, 2);
+        glDrawArraysInstanced(GL_TRIANGLES, 0, 36, 1);
+        glDisable(GL_DEPTH_TEST);
+    }
+
+    private void drawOwners(int instances) {
+        for (int side = 0; side < 2; side++) {
+            glColorMask(side == 0, side == 1, false, false);
+            glClear(GL_DEPTH_BUFFER_BIT);
+            glUniform1i(pass, side);
+            glDisable(GL_DEPTH_TEST);
+            glDrawArraysInstanced(GL_TRIANGLES, 36, 4 * 36, instances);
+            glEnable(GL_DEPTH_TEST);
+            glDrawArraysInstanced(GL_TRIANGLES, 0, 36, instances);
+        }
+    }
+
     private void allocate(int texture, int format, int columns, int rows) {
         glBindTexture(GL_TEXTURE_2D, texture);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -82,15 +105,7 @@ final class DebrisRenderer implements AutoCloseable {
             glViewport(0, 0, width, height);
             glClearBufferfv(GL_COLOR, 0, stack.floats(0, 0, 0, 0));
             if (stationary) glBeginQuery(GL_SAMPLES_PASSED, visible);
-            for (int side = 0; side < 2; side++) {
-                glColorMask(side == 0, side == 1, false, false);
-                glClear(GL_DEPTH_BUFFER_BIT);
-                glUniform1i(pass, side);
-                glDisable(GL_DEPTH_TEST);
-                glDrawArraysInstanced(GL_TRIANGLES, 36, 4 * 36, count);
-                glEnable(GL_DEPTH_TEST);
-                glDrawArraysInstanced(GL_TRIANGLES, 0, 36, count);
-            }
+            drawOwners(count);
             if (stationary) glEndQuery(GL_SAMPLES_PASSED);
             return true;
         } finally {

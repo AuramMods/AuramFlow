@@ -22,8 +22,16 @@ final class Output {
     final GpuTimer blit = new GpuTimer();
 
     void prepare(PostSource source) {
-        finish.select(source);
-        if (warp == null) warp = new Warp();
+        boolean post = finish.select(source);
+        boolean first = warp == null;
+        if (first) warp = new Warp();
+        if (!first && !finish.needsPrime()) return;
+        if (!glGetString(GL_VERSION).contains("(gla ")) return;
+        try (var scratch = new FirstDraw()) {
+            scratch.bind();
+            if (first) warp.prime(scratch);
+            if (post) finish.prime(scratch);
+        }
     }
 
     Warp warp() { return warp; }

@@ -63,6 +63,19 @@ final class Warp implements AutoCloseable {
         }
     }
 
+    void prime(FirstDraw scratch) {
+        glBindVertexArray(array);
+        scratch.target(GL_RGBA16F, false);
+        refinement.prime();
+        scratch.target(GL_RGBA32F, false);
+        hands.prime();
+        debris.prime(scratch);
+        scratch.target(GL_RGBA8, false);
+        glUseProgram(program);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        scratch.window();
+    }
+
     static int link(String fragment) {
         return link("screen.vert", fragment);
     }

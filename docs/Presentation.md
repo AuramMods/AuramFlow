@@ -36,6 +36,10 @@ Run `./gradlew reference --args="/tmp/new-grid grid resolve 641"` and `./gradlew
 
 Compile the shared-context programs on the window context **before** starting the presenter. An earlier native-scale run stalled in GLA during concurrent game terrain drawing and presenter `glLinkProgram`. The render-thread handoff avoids that lock inversion. On shader identity changes, stop the old worker before replacing its program. Cold real-only startup does not build the motion programs.
 
+On GLA, linking alone leaves a second race. The first draw can build a pipeline while the producer replaces a storage buffer and dispatches compute. Both threads then wait inside the driver. Before handing the window to the presenter, `Output.prepare` draws each new motion program and each newly linked post program with an empty scissor. Scratch attachments match the real formats. The window paths also draw to the default framebuffer: preparing only an RGBA8 offscreen target did not prevent the window hang. The draws publish no frame, advance no history and add no per-frame fence. Other drivers keep the link-only path.
+
+Real-only presentation can link the post program before generation starts. Keep that program marked cold until its first assisted handoff. A new link needs its own first draw even if the shader text is identical. Run `./gradlew reference --args="/tmp/flow-prime grid prime 64"` to exercise scratch cleanup, display state, unchanged window pixels and same-text relinking. This test calls the preparation code directly even on native GL. Use the pack's `tools/aurambench/submission` Flow replay for the two-context collision.
+
 All five 1279×719 clients then completed both modes with the correct negotiated scale. Ten real-only samples each differed from the native control by 0.008 steps (p99 zero) in `tools/finish.py <game/minecraft> --scale`. The 60% rerun returned 115.1/116.9 swaps/s forward/reverse, useful 92.4/94.2%, p99 19.64/17.66 ms. Swap returns are not scanout, and other workloads on this host vary between runs.
 
 ## Pass ownership

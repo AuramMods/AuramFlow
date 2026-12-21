@@ -41,6 +41,15 @@ final class Refinement implements AutoCloseable {
         }
     }
 
+    void prime() {
+        for (int pass : new int[]{program, validate, consensus, scene, particles, spread}) {
+            glUseProgram(pass);
+            glDrawArrays(GL_TRIANGLES, 0, pass == spread ? 6 : 3);
+        }
+        glUseProgram(bodies);
+        glDrawArraysInstanced(GL_TRIANGLES, 0, 6, 1);
+    }
+
     boolean search(Snapshot source, Snapshot before, boolean stationary, boolean match, boolean light) {
         fallback = source.world;
         int step = source.settings.sampleStep(source.width, source.height);

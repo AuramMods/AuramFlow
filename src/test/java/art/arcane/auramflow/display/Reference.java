@@ -16,6 +16,7 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 import java.util.Locale;
 
 import static org.lwjgl.glfw.GLFW.*;
@@ -70,6 +71,10 @@ public final class Reference {
             glfwMakeContextCurrent(window);
             GL.createCapabilities();
             System.out.println(glGetString(GL_RENDERER) + " " + glGetString(GL_VERSION));
+            if (arguments[2].equals("prime")) {
+                suite.checkFirstDraw();
+                return;
+            }
             if (arguments[2].equals("resolve")) {
                 suite.checkResolve();
                 suite.checkSceneCoverage();
@@ -106,6 +111,46 @@ public final class Reference {
             glfwDestroyWindow(window);
             glfwTerminate();
         }
+    }
+
+    private void checkFirstDraw() {
+        String fragment = """
+                #define FLOW_GRADE
+                vec3 auramGrade(sampler2D source, vec2 point, bool aether) { return texture(source, point).rgb; }
+                vec3 auramPresentV1(vec2 point) { return texture(mergedWorld, point).rgb; }
+                """;
+        glViewport(1, 2, width - 3, height - 4);
+        glScissor(3, 4, 5, 6);
+        glClearBufferfv(GL_COLOR, 0, new float[]{.2f, .4f, .6f, 1});
+        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, latest);
+        try (var warp = new Warp(); var finish = new Finish()) {
+            for (int revision = 0; revision < 2; revision++) {
+                var source = new PostSource(fragment, false, true, "test", .85f);
+                if (!finish.select(source) || !finish.needsPrime()) throw new AssertionError("Missing cold program");
+                try (var scratch = new FirstDraw()) {
+                    scratch.bind();
+                    if (revision == 0) warp.prime(scratch);
+                    finish.prime(scratch);
+                }
+                if (!finish.select(source) || finish.needsPrime()) throw new AssertionError("Repeated first draw");
+                int[] area = new int[4];
+                glGetIntegerv(GL_VIEWPORT, area);
+                if (!Arrays.equals(area, new int[]{1, 2, width - 3, height - 4})) throw new AssertionError("Viewport");
+                glGetIntegerv(GL_SCISSOR_BOX, area);
+                if (!Arrays.equals(area, new int[]{3, 4, 5, 6}) || glIsEnabled(GL_SCISSOR_TEST) || glIsEnabled(GL_DEPTH_TEST)
+                        || glGetInteger(GL_CURRENT_PROGRAM) != 0 || glGetInteger(GL_VERTEX_ARRAY_BINDING) != 0
+                        || glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING) != 0 || glGetInteger(GL_RENDERBUFFER_BINDING) != 0
+                        || glGetInteger(GL_ACTIVE_TEXTURE) != GL_TEXTURE0) throw new AssertionError("Display state");
+                for (int unit = 12; unit >= 0; unit--) {
+                    glActiveTexture(GL_TEXTURE0 + unit);
+                    if (glGetInteger(GL_TEXTURE_BINDING_2D) != 0) throw new AssertionError("Scratch input on " + unit);
+                }
+                glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                if (!latest.equals(pixels)) throw new AssertionError("First draw changed the window");
+            }
+        }
+        int error = glGetError();
+        if (error != GL_NO_ERROR) throw new AssertionError("First draw GL error " + error);
     }
 
     private float yaw(String scene, long time) {

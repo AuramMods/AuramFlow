@@ -13,6 +13,7 @@ final class Finish implements AutoCloseable {
     private int gradeOnly, useGrade, graded, gradeWidth, gradeHeight;
     private static final View.Turn STILL = new View.Turn(0, 0);
     private PostSource selected;
+    private boolean cold;
     private int program, phase, texelSize, worldOnly;
     private Layer.Uniforms layers;
     private int image, width, height;
@@ -24,6 +25,22 @@ final class Finish implements AutoCloseable {
     boolean selected(PostSource source) { return selected == source; }
 
     boolean active(PostSource source) { return selected(source) && program != 0; }
+
+    boolean needsPrime() { return program != 0 && cold; }
+
+    void prime(FirstDraw scratch) {
+        glBindVertexArray(array);
+        glUseProgram(program);
+        glUniform2f(texelSize, .25f, .25f);
+        if (gradeOnly >= 0) {
+            scratch.target(GL_RGBA8, false);
+            glUniform1i(gradeOnly, 1);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            glUniform1i(gradeOnly, 0);
+        }
+        scratch.window();
+        cold = false;
+    }
 
     boolean select(PostSource source) {
         if (source == selected) return program != 0;
@@ -47,6 +64,7 @@ final class Finish implements AutoCloseable {
             worldOnly = glGetUniformLocation(program, "worldOnly");
             glUniform1i(glGetUniformLocation(program, "hudCoverage"), 1);
             layers = new Layer.Uniforms(program);
+            cold = true;
             AuramFlow.LOG.info("AuramFlow: presentation {} linked, scale={}", source.revision(), source.scale());
             return true;
         } catch (RuntimeException error) {
