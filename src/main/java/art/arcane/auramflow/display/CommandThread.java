@@ -20,7 +20,7 @@ import java.nio.file.StandardCopyOption;
  */
 final class CommandThread {
     private static final String LIBRARY = "/natives/macos-arm64/libauramgl.dylib";
-    private static long begin, end, frame;
+    private static long begin, end, frame, realtime;
     private static boolean running;
 
     private CommandThread() {}
@@ -41,9 +41,10 @@ final class CommandThread {
             begin = function("glt_begin");
             end = function("glt_end");
             frame = function("glt_frame");
+            realtime = function("glt_realtime");
             AuramFlow.LOG.info("AuramFlow: OpenGL command thread ready");
         } catch (IOException | RuntimeException | LinkageError failure) {
-            begin = end = 0;
+            begin = end = realtime = 0;
             GL.destroy();
             GL.create(driver);
             AuramFlow.LOG.error("AuramFlow: OpenGL command thread unavailable", failure);
@@ -65,6 +66,14 @@ final class CommandThread {
     }
 
     static boolean available() { return begin != 0; }
+
+    /**
+     * Gives the calling thread a core for up to work microseconds of each period, even while other programs use every
+     * core. A period of 0 ends that. Only for threads that sleep between frames.
+     */
+    static void realtime(int period, int work) {
+        if (realtime != 0 && JNI.invokeI(period, work, realtime) == 0) AuramFlow.LOG.warn("AuramFlow: could not change thread priority");
+    }
 
     /** Hands the current context to the worker. */
     static void begin() {

@@ -43,6 +43,7 @@ public final class Display {
     private String reason;
     private static long renderStart;
     private static boolean skipped;
+    private static boolean prioritized;
 
     private Display(long producer, Output output) {
         this.producer = producer;
@@ -465,6 +466,7 @@ public final class Display {
                 FrameMeter.INSTANCE.state(surface != 0 ? "Interpolate" : "Rotation", writing.fps, refresh);
                 presenter.submit(writing);
                 writing = null;
+                prioritize(true);
                 if (Settings.current().commandThread) CommandThread.frame();
                 else CommandThread.end();
                 return;
@@ -491,7 +493,15 @@ public final class Display {
         }, true);
     }
 
+    /** The render thread needs its core only while it feeds the presenter. Loading must not hold one. */
+    private static void prioritize(boolean on) {
+        if (prioritized == on) return;
+        prioritized = on;
+        CommandThread.realtime(on ? 16600 : 0, 12000);
+    }
+
     private void stop() {
+        prioritize(false);
         CommandThread.end();
         if (presenter == null) return;
         presenter.discard(writing);

@@ -83,6 +83,7 @@ final class Presenter implements Runnable {
     @Override public void run() {
         try {
             output.attach();
+            CommandThread.realtime(4000, 2000);
             while (!stopping) step();
         } catch (Throwable failure) {
             failed = true;

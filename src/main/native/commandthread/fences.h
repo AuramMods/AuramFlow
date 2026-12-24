@@ -134,8 +134,13 @@ __attribute__((visibility("default"))) void* glFenceSync(uint32_t condition, uin
     return (void*) real;
 }
 __attribute__((visibility("default"))) uint32_t glClientWaitSync(void* sync, uint32_t flags, uint64_t timeout) {
-    if (!redirected()) return REAL(uint32_t, glClientWaitSync, void*, uint32_t, uint64_t)(real_of(sync), flags, timeout);
     Slot* s = slot_of(sync);
+    if (!redirected()) {
+        if (s && atomic_load(&s->signaled)) return 0x911A;
+        // The worker may not have reached this fence yet. Asking about it must not wait for the worker.
+        if (s && !timeout && !atomic_load(&s->real)) return 0x911B;
+        return REAL(uint32_t, glClientWaitSync, void*, uint32_t, uint64_t)(real_of(sync), flags, timeout);
+    }
     if (!s && sync) s = adopt(sync);
     if (s && atomic_load(&s->signaled)) return 0x911A;
     if (s && !timeout) return signaled(s, flags) ? 0x911A : 0x911B;
