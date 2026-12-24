@@ -70,6 +70,7 @@ In Auram about 40% of the render thread's time went into Apple's OpenGL driver. 
 - Calls that return a value wait for the worker. Most are state queries, so the library mirrors that state and answers them itself. It asks the driver once when it does not know.
 - Fences become slots. The worker watches them and marks them as they signal, so polling never waits.
 - The render thread is never more than one frame ahead of the worker.
+- While frame generation runs, the presenter, the worker and the render thread have real-time priority, as audio threads do. On a busy Mac normal threads often get a core 10 ms late or worse. Each frame passes through all three, so the delays add up. The render thread goes back to normal for menus and loading.
 
 Only the thread that handed over its context is redirected. The presenter and other threads go straight to GLA. `Display.onWindow` takes the context back before any switch. Code that makes another context current on the render thread has to do the same.
 

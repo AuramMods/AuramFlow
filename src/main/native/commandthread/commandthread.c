@@ -4,6 +4,9 @@
 #include <OpenGL/OpenGL.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
+#include <mach/mach.h>
+#include <mach/mach_time.h>
+#include <mach/thread_policy.h>
 #include <pthread.h>
 #include <pthread/qos.h>
 #include <stdatomic.h>
@@ -66,9 +69,28 @@ static void watch_fences(bool idle);
 
 static inline void relax(void) { __asm__ volatile("yield"); }
 
+/**
+ * Gives the calling thread real-time priority: work microseconds of each period. On a busy Mac a normal thread, even a
+ * user-interactive one, regularly gets a core 10 ms late or worse. The kernel demotes a thread that never sleeps.
+ * A period of 0 goes back to the priority of a user-interactive thread. Real-time threads lose their QoS class for good.
+ */
+int glt_realtime(int periodMicros, int workMicros) {
+    thread_t self = pthread_mach_thread_np(pthread_self());
+    if (periodMicros == 0) {
+        thread_standard_policy_data_t standard;
+        thread_precedence_policy_data_t interactive = {47 - 31};
+        return thread_policy_set(self, THREAD_STANDARD_POLICY, (thread_policy_t) &standard, THREAD_STANDARD_POLICY_COUNT) == KERN_SUCCESS
+            && thread_policy_set(self, THREAD_PRECEDENCE_POLICY, (thread_policy_t) &interactive, THREAD_PRECEDENCE_POLICY_COUNT) == KERN_SUCCESS;
+    }
+    mach_timebase_info_data_t base; mach_timebase_info(&base);
+    double ticks = 1000.0 * base.denom / base.numer;
+    thread_time_constraint_policy_data_t policy = {(uint32_t) (ticks * periodMicros), (uint32_t) (ticks * workMicros), (uint32_t) (ticks * periodMicros), 1};
+    return thread_policy_set(self, THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t) &policy, THREAD_TIME_CONSTRAINT_POLICY_COUNT) == KERN_SUCCESS;
+}
+
 static void* run(void* unused) {
     pthread_setname_np("Auram GL");
-    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    if (!glt_realtime(16600, 12000)) pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
     uint64_t at = 0; void* pool = objc_autoreleasePoolPush(); uint32_t sincePool = 0, sinceLook = 0;
     for (;;) {
         uint64_t end = atomic_load_explicit(&written, memory_order_acquire);
