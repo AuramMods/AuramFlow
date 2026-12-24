@@ -22,6 +22,8 @@ Flow adjusts matching density to resolution and backs off expensive searches and
 
 **Report a problem:** Run `/auramflow record` in chat, then reproduce the problem for 10 seconds. Repeat with generation off. Send the `minecraft/logs/auramflow-*.json` files, monitor refresh, shader settings and a clip if possible. The client command records timing and device information, not images or chat. F2 captures the next frame Flow submits to the window, including the HUD. It can be a real or generated frame. If Flow is off or the presenter is unavailable, Minecraft takes its usual screenshot.
 
+**Render on two threads** (Apple silicon with GLA) is on by default and works while frame generation is on. It moves Apple's graphics driver work off Minecraft's render thread. Turn it off on the same page if objects flicker or go missing. The change applies on the next frame. See [how it works](#command-thread).
+
 When the game loses focus, Flow stops generating and lets Dynamic FPS set the render rate. Below 15 FPS, Minecraft can still run its window loop 15 times a second. Flow ignores the skipped renders, so those iterations don't inflate the minimap counter.
 
 ## Build
@@ -59,6 +61,26 @@ When you move past a block, Flow projects the intermediate camera position into 
 Hand motion tracks the center, tilt and spread of the first-person mask on the GPU. A single weapon can cross the screen center. With an offhand item, each half tracks independently. Item changes, missing masks and camera cuts discard the previous pose. A fast swing can still jump when a blade turns edge-on. Overlapping hands can merge or clip. This does not change attack timing.
 
 For portals, B is the current Optics view ID only after AuramBliss verifies the previous path. Zero means hold, including on older shaders. Valid interiors follow the portal's own projected motion during strafes and turns. Stationary color changes blend only between matching views. A newly visible rim, a changed link or a recursive view can stay at the latest real frame. Neither portals nor hands participate in the object search.
+
+## Command thread
+
+In Auram about 40% of the render thread's time went into Apple's OpenGL driver. Apple's own multithreaded engine renders black under GLA, because GLA calls driver functions that skip its queue. Flow puts a small library in front of GLA instead.
+
+- Calls that return nothing are copied into a ring and return at once. One worker owns the render context and replays them in order.
+- Calls that return a value wait for the worker. Most are state queries, so the library mirrors that state and answers them itself. It asks the driver once when it does not know.
+- Fences become slots. The worker watches them and marks them as they signal, so polling never waits.
+- The render thread is never more than one frame ahead of the worker.
+
+Only the thread that handed over its context is redirected. The presenter and other threads go straight to GLA. `Display.onWindow` takes the context back before any switch. Code that makes another context current on the render thread has to do the same.
+
+The source is in `src/main/native/commandthread`. `build.sh` rebuilds the bundled library, and `build.sh gl.xml` also regenerates the forwarding table. After any change, run the checker with a copy of `libgla.dylib`. It draws through every path, fuzzes the mirror against the driver and relays fences between two contexts:
+
+```sh
+clang -O1 -w src/main/native/commandthread/check.c -framework OpenGL -o /tmp/check
+/tmp/check src/main/resources/natives/macos-arm64/libauramgl.dylib /path/to/libgla.dylib thread
+```
+
+`glt_verify(1)` makes the running game compare every mirrored answer with the driver and log differences.
 
 ## Check Forge startup
 

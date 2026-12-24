@@ -55,6 +55,7 @@ public final class Display {
         GLFWErrorCallback previous = glfwSetErrorCallback(null);
         try {
             glfwMakeContextCurrent(0);
+            CommandThread.install();
             for (int hint : new int[]{GLFW_CLIENT_API, GLFW_CONTEXT_CREATION_API, GLFW_CONTEXT_VERSION_MAJOR,
                     GLFW_CONTEXT_VERSION_MINOR, GLFW_OPENGL_PROFILE, GLFW_OPENGL_FORWARD_COMPAT, GLFW_OPENGL_DEBUG_CONTEXT})
                 glfwWindowHint(hint, glfwGetWindowAttrib(window, hint));
@@ -154,6 +155,7 @@ public final class Display {
     }
 
     private void onWindow(Runnable action, boolean sharedTexture) {
+        boolean resume = CommandThread.end();
         GLCapabilities game = GL.getCapabilities();
         long ready = sharedTexture ? fence() : 0;
         long done = 0;
@@ -170,6 +172,7 @@ public final class Display {
             GL.setCapabilities(game);
             if (ready != 0) glDeleteSync(ready);
             if (done != 0) awaitGpu(done);
+            if (resume) CommandThread.begin();
         }
     }
 
@@ -197,6 +200,8 @@ public final class Display {
             active.writing = null;
         }
     }
+
+    public static boolean hasCommandThread() { return CommandThread.available(); }
 
     public static boolean available() { return active != null; }
 
@@ -460,6 +465,8 @@ public final class Display {
                 FrameMeter.INSTANCE.state(surface != 0 ? "Interpolate" : "Rotation", writing.fps, refresh);
                 presenter.submit(writing);
                 writing = null;
+                if (Settings.current().commandThread) CommandThread.frame();
+                else CommandThread.end();
                 return;
             } catch (RuntimeException failure) {
                 failed = true;
@@ -485,6 +492,7 @@ public final class Display {
     }
 
     private void stop() {
+        CommandThread.end();
         if (presenter == null) return;
         presenter.discard(writing);
         writing = null;

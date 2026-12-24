@@ -46,7 +46,7 @@ class SettingsTest {
         Files.writeString(file, "{\"enabled\":false}");
         assertEquals(50, Settings.load(file).maxLatencyMs);
         for (int budget : new int[]{0, 23, 50, 150}) {
-            new Settings(false, budget).write(file);
+            new Settings(false, budget, true).write(file);
             var saved = Settings.load(file);
             assertFalse(saved.enabled);
             assertEquals(budget, saved.maxLatencyMs);
@@ -55,6 +55,14 @@ class SettingsTest {
         assertEquals(0, Settings.load(file).maxLatencyMs);
         Files.writeString(file, "{\"maxLatencyMs\":999}");
         assertEquals(150, Settings.load(file).maxLatencyMs);
+    }
+
+    @Test void commandThreadIsOnUntilTurnedOff(@TempDir Path directory) throws IOException {
+        Path file = directory.resolve("auramflow.json");
+        Files.writeString(file, "{\"enabled\":true,\"maxLatencyMs\":35}");
+        assertTrue(Settings.load(file).commandThread);
+        new Settings(true, 35, false).write(file);
+        assertFalse(Settings.load(file).commandThread);
     }
 
     @Test void followsTheMonitorAndScalesMatchingWithResolution() {

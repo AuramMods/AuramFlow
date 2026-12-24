@@ -14,7 +14,7 @@ public final class Settings {
     public enum Debug { NORMAL, DEPTH, MOTION, CONFIDENCE, MATERIAL, LAYERS, OBJECTS }
     private static final Gson JSON = new Gson();
     static final int DEFAULT_LATENCY_MS = 50, MAX_LATENCY_MS = 150;
-    private record Preferences(Boolean enabled, boolean nativeOnly, Integer maxLatencyMs) {}
+    private record Preferences(Boolean enabled, boolean nativeOnly, Integer maxLatencyMs, Boolean commandThread) {}
 
     private static final class Store {
         private static final Path FILE = FMLPaths.CONFIGDIR.get().resolve("auramflow.json");
@@ -23,6 +23,7 @@ public final class Settings {
 
     public final boolean enabled;
     public final int maxLatencyMs;
+    public final boolean commandThread;
     public Debug debug = Debug.NORMAL;
     public boolean objects = true, hands = true, portals = true;
     public int target, spacing;
@@ -30,10 +31,11 @@ public final class Settings {
     public int edge = 1;
     public boolean repair = true;
 
-    public Settings() { this(true, DEFAULT_LATENCY_MS); }
-    public Settings(boolean enabled, int maxLatencyMs) {
+    public Settings() { this(true, DEFAULT_LATENCY_MS, true); }
+    public Settings(boolean enabled, int maxLatencyMs, boolean commandThread) {
         this.enabled = enabled;
         this.maxLatencyMs = Math.max(0, Math.min(MAX_LATENCY_MS, maxLatencyMs));
+        this.commandThread = commandThread;
     }
 
     public static Settings current() { return Store.active; }
@@ -58,7 +60,7 @@ public final class Settings {
         try (var input = Files.newBufferedReader(file)) {
             Preferences saved = JSON.fromJson(input, Preferences.class);
             if (saved != null) return new Settings(!Boolean.FALSE.equals(saved.enabled) && !saved.nativeOnly,
-                    saved.maxLatencyMs == null ? DEFAULT_LATENCY_MS : saved.maxLatencyMs);
+                    saved.maxLatencyMs == null ? DEFAULT_LATENCY_MS : saved.maxLatencyMs, !Boolean.FALSE.equals(saved.commandThread));
         } catch (IOException | JsonParseException failure) {
             AuramFlow.LOG.warn("AuramFlow: cannot read {}; using defaults", file, failure);
         }
@@ -77,7 +79,7 @@ public final class Settings {
     void write(Path file) throws IOException {
         Path pending = Files.createTempFile(file.getParent(), "auramflow", ".tmp");
         try {
-            Files.writeString(pending, JSON.toJson(Map.of("enabled", enabled, "maxLatencyMs", maxLatencyMs)));
+            Files.writeString(pending, JSON.toJson(Map.of("enabled", enabled, "maxLatencyMs", maxLatencyMs, "commandThread", commandThread)));
             Files.move(pending, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } finally {
             Files.deleteIfExists(pending);

@@ -31,7 +31,7 @@ final class Experiments {
         boolean record = Boolean.parseBoolean(pending.remove("export"));
         applied.putAll(pending);
         var current = Settings.current();
-        var settings = new Settings(current.enabled, current.maxLatencyMs);
+        var settings = new Settings(current.enabled, current.maxLatencyMs, current.commandThread);
         switch (applied.getOrDefault("preset", "BALANCED")) {
             case "PERFORMANCE" -> settings.objects = settings.repair = false;
             case "QUALITY" -> {

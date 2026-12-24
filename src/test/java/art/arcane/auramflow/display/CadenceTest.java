@@ -369,7 +369,7 @@ class CadenceTest {
         var first = path.evaluate(next.view, current.view, deadline, next.submitted, 8_000_000, false);
         assertEquals(current.view.time(), first.time());
         assertEquals(0, path.evaluate(next.view, current.view, deadline + 30_000_000, next.submitted, 8_000_000, false).phase());
-        next.settings = new Settings(true, 0);
+        next.settings = new Settings(true, 0, true);
         assertTrue(path.takeNext(current, next, next.submitted, 8_000_000));
     }
 
